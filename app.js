@@ -172,14 +172,10 @@
     $("#analysisSpent").textContent = `${money(data.monthly)} CLP`; $("#flowIncome").textContent = `${money(data.monthly)} CLP`; $("#flowLeak").textContent = `${money(data.microMonthly)} CLP (${leakPercent}%)`; $("#flowEssential").textContent = `${money(data.essentialMonthly)} CLP (${100 - leakPercent}%)`;
     renderDonut("#categoryDonut", "#categoryDonutValue", "#categoryLegend", groupBy(data.transactions, "category"));
     renderDonut("#paymentDonut", "#paymentDonutValue", "#paymentLegend", groupBy(data.transactions, "payment"));
-    const paymentTotals = groupBy(data.transactions, "payment");
-    const microByPayment = {}; data.transactions.filter((item) => item.micro).forEach((item) => { microByPayment[item.payment] = (microByPayment[item.payment] || 0) + item.monthlyAmount; });
-    const ranking = Object.entries(microByPayment).sort((a, b) => b[1] - a[1]);
+    const ranking = Core.paymentLeakage(data.transactions);
     $("#leakByPayment").innerHTML = ranking.length
-      ? ranking.map(([payment, value]) => {
-        const microShare = Math.round((value / Math.max(data.microMonthly, 1)) * 100);
-        const paymentLeakRate = Math.round((value / Math.max(paymentTotals[payment] || 0, 1)) * 100);
-        return `• ${escapeHTML(payment)}: ${microShare}% de los gastos hormiga (${money(value)} CLP) · ${paymentLeakRate}% del gasto con este medio es hormiga.`;
+      ? ranking.map(({ payment, amount, microSharePct, paymentLeakPct }) => {
+        return `• ${escapeHTML(payment)}: ${microSharePct}% de los gastos hormiga (${money(amount)} CLP) · ${paymentLeakPct}% del gasto con este medio es hormiga.`;
       }).join("<br />")
       : "Sin gastos hormiga registrados.";
     renderSankey(data.transactions, data); renderBudgetCards(data);

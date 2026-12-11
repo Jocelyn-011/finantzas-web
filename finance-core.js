@@ -117,6 +117,25 @@
     return { monthly, annual, projected, baseMicroMonthly: data.microMonthly, baseMicroAnnual: data.microAnnual, rate: safeRate, months: safeMonths };
   }
 
+  function paymentLeakage(transactions) {
+    const data = totals(transactions);
+    const totalsByPayment = {};
+    const microByPayment = {};
+    data.transactions.forEach((item) => {
+      const payment = item.payment || "Sin información";
+      totalsByPayment[payment] = (totalsByPayment[payment] || 0) + item.monthlyAmount;
+      if (item.micro) microByPayment[payment] = (microByPayment[payment] || 0) + item.monthlyAmount;
+    });
+    return Object.entries(microByPayment)
+      .map(([payment, amount]) => ({
+        payment,
+        amount,
+        microSharePct: Math.round((amount / Math.max(data.microMonthly, 1)) * 100),
+        paymentLeakPct: Math.round((amount / Math.max(totalsByPayment[payment], 1)) * 100)
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }
+
   function budgetStatus(spent, limit) {
     const rawPct = limit > 0 ? (Math.max(0, spent) / limit) * 100 : 0;
     const pct = Math.round(rawPct);
@@ -125,5 +144,5 @@
     return { pct, level: "controlled", label: "Controlado" };
   }
 
-  return { WEEKS_PER_MONTH, MICRO_EXPENSE_LIMIT, frequencyDefinitions, normalizeAmount, isValidAmount, monthlyAmount, annualAmount, classifyExpense, enrichTransaction, totals, savingsProjection, budgetStatus };
+  return { WEEKS_PER_MONTH, MICRO_EXPENSE_LIMIT, frequencyDefinitions, normalizeAmount, isValidAmount, monthlyAmount, annualAmount, classifyExpense, enrichTransaction, totals, savingsProjection, paymentLeakage, budgetStatus };
 });

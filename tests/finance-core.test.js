@@ -67,6 +67,18 @@ test("simulador mantiene consistencia para 25%, 50% y 100%", () => {
   assert.deepEqual(Core.savingsProjection(transactions, 100, 12).annual, 728000);
 });
 
+test("RN-04 distingue participación hormiga y fuga dentro de cada medio de pago", () => {
+  const ranking = Core.paymentLeakage([
+    { amount: 100, frequency: "monthly", category: "Entretenimiento", payment: "Débito" },
+    { amount: 300, frequency: "unique", category: "Alimentación", payment: "Débito" },
+    { amount: 100, frequency: "monthly", category: "Entretenimiento", payment: "Crédito" }
+  ]);
+  assert.deepEqual(ranking, [
+    { payment: "Débito", amount: 100, microSharePct: 50, paymentLeakPct: 25 },
+    { payment: "Crédito", amount: 100, microSharePct: 50, paymentLeakPct: 100 }
+  ]);
+});
+
 test("alertas usan 75% preventivo y 100% crítico", () => {
   assert.deepEqual(Core.budgetStatus(749, 1000).level, "controlled");
   assert.deepEqual(Core.budgetStatus(750, 1000).level, "warning");
