@@ -18,6 +18,26 @@
       return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
     };
   }
+  if (!Core.normalizeFrequency) {
+    const fallbackFrequencies = {
+      monthly: { label: "Mensual fijo", period: "monthly", occurrencesPerWeek: 12 / 52 },
+      "weekly-1": { label: "1 vez/sem", period: "weekly", occurrencesPerWeek: 1 },
+      "weekly-2": { label: "2 veces/sem", period: "weekly", occurrencesPerWeek: 2 },
+      "weekly-3": { label: "3 veces/sem", period: "weekly", occurrencesPerWeek: 3 },
+      "weekly-4": { label: "4 veces/sem", period: "weekly", occurrencesPerWeek: 4 },
+      "weekly-5": { label: "5 veces/sem", period: "weekly", occurrencesPerWeek: 5 },
+      unique: { label: "Único (este mes)", period: "unique", occurrencesPerWeek: 0 }
+    };
+    Core.normalizeFrequency = (input) => {
+      if (fallbackFrequencies[input]) return { key: input, ...fallbackFrequencies[input] };
+      const value = String(input || "").toLowerCase();
+      if (value.includes("único") || value.includes("unico")) return { key: "unique", ...fallbackFrequencies.unique };
+      if (value.includes("mensual")) return { key: "monthly", ...fallbackFrequencies.monthly };
+      const match = value.match(/(\d+)\s*veces?\s*\/\s*sem/);
+      const key = match ? `weekly-${Math.min(5, Math.max(1, Number(match[1])))}` : "monthly";
+      return { key, ...fallbackFrequencies[key] };
+    };
+  }
   if (!Core.isValidAmount) Core.isValidAmount = (input) => Core.normalizeAmount(input) > 0;
   if (!Core.paymentLeakage) {
     Core.paymentLeakage = (transactions) => {
