@@ -4,6 +4,35 @@
   const Core = window.FinantzasCore;
   if (!Core) throw new Error("No se pudo cargar el motor financiero.");
 
+  // Compatibilidad con sesiones que aún tengan una versión anterior del motor
+  // financiero en caché. Evita que el panel de acceso quede bloqueado antes de
+  // registrar sus controladores de formulario.
+  if (!Core.normalizeAmount) {
+    Core.normalizeAmount = (input) => {
+      if (typeof input === "number") return Number.isFinite(input) ? Math.max(0, Math.round(input)) : 0;
+      let raw = String(input ?? "").trim().replace(/\s/g, "");
+      if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)) raw = raw.replace(/\./g, "").replace(",", ".");
+      else if (/^\d{1,3}(,\d{3})+$/.test(raw)) raw = raw.replace(/,/g, "");
+      else raw = raw.replace(",", ".");
+      const value = Number(raw);
+      return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+    };
+  }
+  if (!Core.isValidAmount) Core.isValidAmount = (input) => Core.normalizeAmount(input) > 0;
+  if (!Core.paymentLeakage) {
+    Core.paymentLeakage = (transactions) => {
+      const data = Core.totals(transactions);
+      const totalByPayment = {};
+      const microByPayment = {};
+      data.transactions.forEach((item) => {
+        const payment = item.payment || "Sin información";
+        totalByPayment[payment] = (totalByPayment[payment] || 0) + item.monthlyAmount;
+        if (item.micro) microByPayment[payment] = (microByPayment[payment] || 0) + item.monthlyAmount;
+      });
+      return Object.entries(microByPayment).map(([payment, amount]) => ({ payment, amount, microSharePct: Math.round((amount / Math.max(data.microMonthly, 1)) * 100), paymentLeakPct: Math.round((amount / Math.max(totalByPayment[payment], 1)) * 100) })).sort((a, b) => b.amount - a.amount);
+    };
+  }
+
   const currency = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
   const initialState = {
     profile: { name: "Usuario", email: "usuario@email.com" },
@@ -353,11 +382,26 @@
     if (pendingLocal.length && !finalReadError) toast(`${pendingLocal.length} movimiento(s) sincronizado(s) con Supabase`);
   }
 
+  let supabaseInitialized = false;
+
   async function initializeSupabase() {
     if (!(window.supabase && window.FINANTZAS_SUPABASE_URL && window.FINANTZAS_SUPABASE_ANON_KEY)) { refreshAuthUI(); setAccessMode(); return; }
+    if (supabaseInitialized) return;
+    supabaseInitialized = true;
     supabaseClient = window.supabase.createClient(window.FINANTZAS_SUPABASE_URL, window.FINANTZAS_SUPABASE_ANON_KEY);
-    const { data } = await supabaseClient.auth.getSession();
-    applyAuthenticatedUser(data.session?.user || null);
+    try {
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      applyAuthenticatedUser(data.session?.user || null);
+    } catch (error) {
+      console.error("No se pudo inicializar la sesión de Supabase", error);
+      supabaseInitialized = false;
+      supabaseClient = null;
+      refreshAuthUI();
+      setAccessMode();
+      toast("No se pudo conectar con el acceso seguro. Intenta nuevamente.");
+      return;
+    }
     supabaseClient.auth.onAuthStateChange((_event, session) => applyAuthenticatedUser(session?.user || null));
   }
 
@@ -396,5 +440,15 @@
   $("#authGatewayForm").addEventListener("submit", async (event) => { event.preventDefault(); await authenticate($("#gatewayEmail").value, $("#gatewayPassword").value, gatewayMode); });
   $("#gatewaySwitch").addEventListener("click", () => { setGatewayMode(gatewayMode === "signin" ? "signup" : "signin"); refreshAuthUI(); });
 
-  setGatewayMode("signin"); renderAll(); initializeSupabase();
+  window.addEventListener("finantzas:supabase-ready", initializeSupabase);
+  try {
+    setGatewayMode("signin");
+    renderAll();
+    initializeSupabase();
+  } catch (error) {
+    console.error("No se pudo iniciar el panel", error);
+    document.body.classList.remove("auth-loading");
+    document.body.classList.add("auth-required");
+    $("#authGatewayStatus").textContent = "No se pudo iniciar el acceso. Recarga la página e inténtalo nuevamente.";
+  }
 })();

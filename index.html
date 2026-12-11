@@ -11,7 +11,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="dashboard.css" />
-    <link rel="stylesheet" href="final-delivery.css" />
+    <link rel="stylesheet" href="final-delivery.css?v=20261211-authfix2" />
   </head>
   <body class="auth-loading">
     <section class="auth-gateway" id="authGateway" aria-labelledby="authGatewayTitle">
@@ -117,9 +117,9 @@
       <nav class="bottom-nav" aria-label="Navegación principal"><button class="active" data-view="home"><i>⌂</i><span>Inicio</span></button><button data-view="transactions"><i>↔</i><span>Movimientos</span></button><button data-view="nfc"><i>▤</i><span>Cuentas</span></button><button data-view="analytics"><i>▥</i><span>Análisis</span></button><button data-view="settings"><i>⚙</i><span>Ajustes</span></button></nav>
     </main>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="supabase-config.js"></script>
-    <script src="finance-core.js"></script>
-    <script src="app.js"></script>
+    <script src="supabase-config.js?v=20261211-authfix2"></script>
+    <script src="finance-core.js?v=20261211-authfix2"></script>
+    <script src="app.js?v=20261211-authfix2"></script>
+    <script src="vendor/supabase-js.min.js?v=20261211-authfix2" onload="window.dispatchEvent(new Event('finantzas:supabase-ready'))"></script>
   </body>
 </html>
