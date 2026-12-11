@@ -18,14 +18,28 @@
     theme: "dark"
   };
 
-  function loadState() {
-    try {
-      const stored = JSON.parse(localStorage.getItem("finantzas-state") || "null");
-      return stored ? { ...initialState, ...stored, budgets: { ...initialState.budgets, ...stored.budgets }, accounts: Array.isArray(stored.accounts) ? stored.accounts : initialState.accounts } : initialState;
-    } catch { return initialState; }
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const storageKey = (userId = authenticatedUser?.id) => userId ? `finantzas-state-${userId}` : "finantzas-state";
+
+  function defaultState(userId = null) {
+    const fallback = clone(initialState);
+    if (userId) {
+      fallback.profile = { name: "Usuario", email: "" };
+      fallback.accounts = [];
+      fallback.transactions = [];
+    }
+    return fallback;
   }
 
-  const state = loadState();
+  function loadState(userId = null) {
+    const fallback = defaultState(userId);
+    try {
+      const stored = JSON.parse(localStorage.getItem(storageKey(userId)) || "null");
+      return stored ? { ...fallback, ...stored, profile: { ...fallback.profile, ...stored.profile }, budgets: { ...fallback.budgets, ...stored.budgets }, accounts: Array.isArray(stored.accounts) ? stored.accounts : fallback.accounts, transactions: Array.isArray(stored.transactions) ? stored.transactions : fallback.transactions } : fallback;
+    } catch { return fallback; }
+  }
+
+  let state = loadState();
   state.transactions = (state.transactions || []).map((item) => ({ ...item, frequency: Core.normalizeFrequency(item.frequency).key }));
   let selectedFilter = "Todos";
   let supabaseClient = null;
@@ -35,7 +49,7 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const money = (amount) => currency.format(Math.max(0, Number(amount) || 0));
   const escapeHTML = (value) => String(value).replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" })[character]);
-  const save = () => localStorage.setItem("finantzas-state", JSON.stringify(state));
+  const save = () => localStorage.setItem(storageKey(), JSON.stringify(state));
   const financialData = () => Core.totals(state.transactions);
 
   function toast(message) {
@@ -170,11 +184,64 @@
     $("#reductionValue").textContent = `${rate}%`; $("#monthsValue").textContent = `${months} meses`; $("#chartMonths").textContent = months; $("#projectionMonths").textContent = months; $("#projectionRate").textContent = rate; $("#monthlySavings").textContent = `${money(projection.monthly)} CLP`; $("#annualSavings").textContent = `${money(projection.projected)} / ${money(projection.annual)} CLP`;
   }
 
+  let gatewayMode = "signin";
+  const authRedirectUrl = () => `${window.location.origin}${window.location.pathname}`;
+  const displayNameFromEmail = (email) => String(email || "Usuario").split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+  function setGatewayMode(mode) {
+    gatewayMode = mode;
+    const register = mode === "signup";
+    $("#authGatewayTitle").textContent = register ? "Crea tu cuenta" : "Ingresa a finANTzas";
+    $("#authGatewayCopy").textContent = register ? "Crea un espacio protegido para sincronizar tus movimientos entre dispositivos." : "Inicia sesión para revisar tu presupuesto, movimientos y alertas en un espacio protegido.";
+    $("#gatewaySubmit").textContent = register ? "Crear cuenta" : "Iniciar sesión";
+    $("#gatewaySwitch").textContent = register ? "¿Ya tienes cuenta? Iniciar sesión" : "¿No tienes cuenta? Crear cuenta";
+    $("#gatewayPassword").autocomplete = register ? "new-password" : "current-password";
+  }
+
+  function setAccessMode() {
+    document.body.classList.remove("auth-loading");
+    document.body.classList.toggle("auth-required", !authenticatedUser);
+  }
+
+  function hydrateStateForUser(user) {
+    state = loadState(user?.id || null);
+    state.transactions = (state.transactions || []).map((item) => ({ ...item, frequency: Core.normalizeFrequency(item.frequency).key }));
+    if (user) {
+      state.profile.email = user.email || "";
+      state.profile.name = displayNameFromEmail(user.email);
+    }
+  }
+
+  function applyAuthenticatedUser(user) {
+    const changedUser = (user?.id || null) !== (authenticatedUser?.id || null);
+    authenticatedUser = user || null;
+    if (changedUser) hydrateStateForUser(authenticatedUser);
+    renderAll();
+    setAccessMode();
+    if (authenticatedUser) loadRemoteTransactions();
+  }
+
+  async function authenticate(email, password, mode) {
+    if (!supabaseClient) return toast("La conexión segura aún no está disponible. Intenta nuevamente en unos segundos.");
+    const normalizedEmail = String(email || "").trim();
+    if (!normalizedEmail || !password) return toast("Ingresa correo y contraseña para continuar.");
+    const result = mode === "signup"
+      ? await supabaseClient.auth.signUp({ email: normalizedEmail, password, options: { emailRedirectTo: authRedirectUrl() } })
+      : await supabaseClient.auth.signInWithPassword({ email: normalizedEmail, password });
+    if (result.error) return toast(mode === "signup" ? `No fue posible crear la cuenta: ${result.error.message}` : `No fue posible iniciar sesión: ${result.error.message}`);
+    if (mode === "signup" && !result.data.session) {
+      $("#authGatewayStatus").textContent = "Cuenta creada. Revisa tu correo para confirmar el acceso.";
+      return toast("Cuenta creada. Revisa el correo de confirmación.");
+    }
+    toast(mode === "signup" ? "Cuenta creada e iniciada correctamente" : "Sesión iniciada correctamente");
+  }
+
   function refreshAuthUI() {
     const status = $("#authStatus"); const badge = $("#authBadge");
-    if (!supabaseClient) { status.textContent = "Modo local: agrega URL y clave anon de Supabase para iniciar sesión y sincronizar datos entre dispositivos."; badge.textContent = "Sin configurar"; return; }
-    if (authenticatedUser) { status.textContent = `Sesión activa: ${authenticatedUser.email}. Tus movimientos se sincronizan respetando RLS.`; badge.textContent = "Conectado"; return; }
-    status.textContent = "Supabase configurado. Inicia sesión o crea una cuenta para sincronizar tus movimientos."; badge.textContent = "Sin sesión";
+    const gatewayStatus = $("#authGatewayStatus");
+    if (!supabaseClient) { status.textContent = "Modo local: agrega URL y clave anon de Supabase para iniciar sesión y sincronizar datos entre dispositivos."; badge.textContent = "Sin configurar"; gatewayStatus.textContent = "No se pudo conectar con el servicio de autenticación."; return; }
+    if (authenticatedUser) { status.textContent = `Sesión activa: ${authenticatedUser.email}. Tus movimientos se sincronizan respetando RLS.`; badge.textContent = "Conectado"; $("#authForm").hidden = true; return; }
+    status.textContent = "Supabase configurado. Inicia sesión o crea una cuenta para sincronizar tus movimientos."; badge.textContent = "Sin sesión"; $("#authForm").hidden = false; gatewayStatus.textContent = gatewayMode === "signup" ? "Te enviaremos una confirmación al correo registrado." : "Ingresa con tu cuenta para acceder al panel.";
   }
 
   function renderAll() {
@@ -199,10 +266,11 @@
   }
 
   async function initializeSupabase() {
-    if (!(window.supabase && window.FINANTZAS_SUPABASE_URL && window.FINANTZAS_SUPABASE_ANON_KEY)) return;
+    if (!(window.supabase && window.FINANTZAS_SUPABASE_URL && window.FINANTZAS_SUPABASE_ANON_KEY)) { refreshAuthUI(); setAccessMode(); return; }
     supabaseClient = window.supabase.createClient(window.FINANTZAS_SUPABASE_URL, window.FINANTZAS_SUPABASE_ANON_KEY);
-    const { data } = await supabaseClient.auth.getSession(); authenticatedUser = data.session?.user || null;
-    supabaseClient.auth.onAuthStateChange((_event, session) => { authenticatedUser = session?.user || null; refreshAuthUI(); if (authenticatedUser) loadRemoteTransactions(); }); refreshAuthUI(); if (authenticatedUser) loadRemoteTransactions();
+    const { data } = await supabaseClient.auth.getSession();
+    applyAuthenticatedUser(data.session?.user || null);
+    supabaseClient.auth.onAuthStateChange((_event, session) => applyAuthenticatedUser(session?.user || null));
   }
 
   function simulateApiEvent(kind) {
@@ -234,8 +302,10 @@
   $("#editProfileBtn").addEventListener("click", () => { const name = window.prompt("Nombre para tu cuenta:", state.profile.name); if (!name?.trim()) return; state.profile.name = name.trim(); save(); renderAll(); toast("Perfil actualizado"); });
   $("#signOutBtn").addEventListener("click", async () => { if (supabaseClient) await supabaseClient.auth.signOut(); toast("Sesión cerrada en este dispositivo"); });
   $("#notificationBtn").addEventListener("click", () => { const data = financialData(); const alerts = Object.entries(state.budgets).filter(([name, limit]) => { const amount = name === "Global" ? data.monthly : data.transactions.filter((item) => budgetKey(item.category) === name).reduce((sum, item) => sum + item.monthlyAmount, 0); return Core.budgetStatus(amount, limit).level !== "controlled"; }).length; toast(alerts ? `${alerts} alerta(s) de presupuesto activa(s).` : "Sin alertas presupuestarias activas."); });
-  $("#authForm").addEventListener("submit", async (event) => { event.preventDefault(); if (!supabaseClient) return toast("Configura Supabase antes de iniciar sesión."); const { error } = await supabaseClient.auth.signInWithPassword({ email: $("#authEmail").value.trim(), password: $("#authPassword").value }); toast(error ? `No fue posible iniciar sesión: ${error.message}` : "Sesión iniciada correctamente"); });
-  $("#signUpBtn").addEventListener("click", async () => { if (!supabaseClient) return toast("Configura Supabase antes de crear una cuenta."); const { error } = await supabaseClient.auth.signUp({ email: $("#authEmail").value.trim(), password: $("#authPassword").value }); toast(error ? `No fue posible crear la cuenta: ${error.message}` : "Cuenta creada. Revisa el correo de confirmación si tu proyecto lo exige."); });
+  $("#authForm").addEventListener("submit", async (event) => { event.preventDefault(); await authenticate($("#authEmail").value, $("#authPassword").value, "signin"); });
+  $("#signUpBtn").addEventListener("click", async () => { await authenticate($("#authEmail").value, $("#authPassword").value, "signup"); });
+  $("#authGatewayForm").addEventListener("submit", async (event) => { event.preventDefault(); await authenticate($("#gatewayEmail").value, $("#gatewayPassword").value, gatewayMode); });
+  $("#gatewaySwitch").addEventListener("click", () => { setGatewayMode(gatewayMode === "signin" ? "signup" : "signin"); refreshAuthUI(); });
 
-  renderAll(); initializeSupabase();
+  setGatewayMode("signin"); renderAll(); initializeSupabase();
 })();

@@ -13,7 +13,23 @@
     <link rel="stylesheet" href="dashboard.css" />
     <link rel="stylesheet" href="final-delivery.css" />
   </head>
-  <body>
+  <body class="auth-loading">
+    <section class="auth-gateway" id="authGateway" aria-labelledby="authGatewayTitle">
+      <div class="auth-gateway__brand" aria-label="finANTzas"><span>fin</span><strong>ANT</strong><span>zas</span><i>✦</i></div>
+      <div class="auth-gateway__card">
+        <p class="auth-gateway__eyebrow">TU CONTROL FINANCIERO</p>
+        <h1 id="authGatewayTitle">Ingresa a finANTzas</h1>
+        <p id="authGatewayCopy">Inicia sesión para revisar tu presupuesto, movimientos y alertas en un espacio protegido.</p>
+        <form id="authGatewayForm" class="auth-gateway__form">
+          <label>Correo electrónico<input id="gatewayEmail" type="email" autocomplete="email" required placeholder="correo@ejemplo.com" /></label>
+          <label>Contraseña<input id="gatewayPassword" type="password" autocomplete="current-password" minlength="6" required placeholder="Mínimo 6 caracteres" /></label>
+          <button class="primary-button" id="gatewaySubmit" type="submit">Iniciar sesión</button>
+          <button class="auth-gateway__switch" id="gatewaySwitch" type="button">¿No tienes cuenta? Crear cuenta</button>
+        </form>
+        <p class="auth-gateway__status" id="authGatewayStatus" aria-live="polite">Conectando con el espacio seguro…</p>
+      </div>
+      <p class="auth-gateway__footer">Tus movimientos se protegen con autenticación y reglas de acceso por usuario.</p>
+    </section>
     <main class="app-shell">
       <aside class="desktop-sidebar" aria-label="Navegación de escritorio">
         <button class="brand side-brand" data-view="home" aria-label="Ir al inicio"><span>fin</span><strong>ANT</strong><span>zas</span><i>✦</i></button>
