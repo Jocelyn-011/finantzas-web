@@ -45,6 +45,12 @@ La versión definitiva conserva la identidad visual petrol/turquesa y la navegac
 
 Los resultados reales de ejecución quedan registrados por el comando `node tests/finance-core.test.js` durante la validación de entrega.
 
+## Publicación y verificación
+
+- Commit de entrega publicado: `b11bc46` (`feat: complete final financial rules and validation`).
+- Respaldo remoto publicado: rama `backup/pre-final-delivery-20261211` y etiqueta `backup-pre-final-delivery-20261211`.
+- GitHub Pages fue consultado después de la publicación y respondió **HTTP 200**. La página publicada referencia `finance-core.js` y `final-delivery.css`, confirmando que la versión de entrega está disponible en la URL informada.
+
 ## Limitaciones reales
 
 - Supabase no pudo validarse contra un proyecto real porque este repositorio no contiene URL, clave anon ni una cuenta de pruebas autorizada. La integración queda preparada, pero requiere configurar esos datos y ejecutar el esquema SQL en el proyecto Supabase.
