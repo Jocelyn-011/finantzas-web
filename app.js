@@ -277,7 +277,14 @@
     const result = mode === "signup"
       ? await supabaseClient.auth.signUp({ email: normalizedEmail, password, options: { emailRedirectTo: authRedirectUrl() } })
       : await supabaseClient.auth.signInWithPassword({ email: normalizedEmail, password });
-    if (result.error) return toast(mode === "signup" ? `No fue posible crear la cuenta: ${result.error.message}` : `No fue posible iniciar sesión: ${result.error.message}`);
+    if (result.error) {
+      if (mode === "signin") {
+        $("#authGatewayStatus").textContent = "No fue posible iniciar sesión. Si aún no tienes una cuenta, selecciona «Crear cuenta».";
+        return toast("No fue posible iniciar sesión. Puedes crear una cuenta si aún no estás registrada.");
+      }
+      $("#authGatewayStatus").textContent = `No fue posible crear la cuenta: ${result.error.message}`;
+      return toast(`No fue posible crear la cuenta: ${result.error.message}`);
+    }
     if (mode === "signup" && !result.data.session) {
       $("#authGatewayStatus").textContent = "Cuenta creada. Revisa tu correo para confirmar el acceso.";
       return toast("Cuenta creada. Revisa el correo de confirmación.");
