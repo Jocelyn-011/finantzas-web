@@ -251,18 +251,86 @@
 
   function navigate(view) { $$(".view").forEach((section) => section.classList.toggle("active", section.id === view)); $$(".bottom-nav button, .side-nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === view)); window.scrollTo({ top: 0, behavior: "auto" }); }
 
-  async function persistTransaction(transaction) {
-    if (!supabaseClient || !authenticatedUser) return;
+  const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || ""));
+
+  function transactionPayload(transaction) {
     const item = Core.enrichTransaction(transaction);
-    const { error } = await supabaseClient.from("transactions").insert({ description: item.name, amount: item.amount, category: item.category, payment_method: item.payment, frequency: item.frequency, occurrences_per_week: Core.normalizeFrequency(item.frequency).occurrencesPerWeek, monthly_amount: item.monthlyAmount, annual_amount: item.annualAmount, is_micro_expense: item.micro, rule_code: item.rule, classification_reason: item.classificationReason, source: item.source || "manual" });
-    if (error) toast(`Datos guardados localmente. Supabase: ${error.message}`);
+    return {
+      ...(isUuid(transaction.id) ? { id: transaction.id } : {}),
+      user_id: authenticatedUser.id,
+      description: item.name,
+      amount: item.amount,
+      category: item.category,
+      payment_method: item.payment,
+      frequency: item.frequency,
+      occurrences_per_week: Core.normalizeFrequency(item.frequency).occurrencesPerWeek,
+      monthly_amount: item.monthlyAmount,
+      annual_amount: item.annualAmount,
+      is_micro_expense: item.micro,
+      rule_code: item.rule,
+      classification_reason: item.classificationReason,
+      source: item.source || "manual"
+    };
+  }
+
+  function transactionFromRemote(item) {
+    return {
+      id: item.id,
+      name: item.description,
+      amount: Number(item.amount),
+      category: item.category,
+      payment: item.payment_method,
+      frequency: item.frequency,
+      createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(item.created_at)),
+      source: item.source || "supabase"
+    };
+  }
+
+  async function persistTransaction(transaction, { silent = false } = {}) {
+    if (!supabaseClient || !authenticatedUser) {
+      if (!silent) toast("No hay una sesión activa para guardar el gasto.");
+      return false;
+    }
+    const { error } = await supabaseClient.from("transactions").upsert(transactionPayload(transaction), { onConflict: "id" });
+    if (error) {
+      console.error("No fue posible guardar la transacción en Supabase", error);
+      if (!silent) toast(`No se guardó el gasto en Supabase: ${error.message}`);
+      return false;
+    }
+    return true;
   }
 
   async function loadRemoteTransactions() {
     if (!supabaseClient || !authenticatedUser) return;
-    const { data, error } = await supabaseClient.from("transactions").select("*").order("created_at", { ascending: false });
-    if (error || !data?.length) return;
-    state.transactions = data.map((item) => ({ id: item.id, name: item.description, amount: Number(item.amount), category: item.category, payment: item.payment_method, frequency: item.frequency, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(item.created_at)), source: item.source || "supabase" })); save(); renderAll(); toast("Movimientos sincronizados desde Supabase");
+    const { data: initialRows, error: readError } = await supabaseClient.from("transactions").select("*").order("created_at", { ascending: false });
+    if (readError) {
+      console.error("No fue posible leer las transacciones desde Supabase", readError);
+      toast(`No se pudieron sincronizar los movimientos: ${readError.message}`);
+      return;
+    }
+
+    const remoteIds = new Set((initialRows || []).map((item) => item.id));
+    const pendingLocal = (state.transactions || []).filter((item) => isUuid(item.id) && !remoteIds.has(item.id));
+    if (pendingLocal.length) {
+      const { error: migrationError } = await supabaseClient.from("transactions").upsert(pendingLocal.map(transactionPayload), { onConflict: "id" });
+      if (migrationError) {
+        console.error("No fue posible migrar los movimientos locales", migrationError);
+        toast(`No se pudieron migrar ${pendingLocal.length} movimiento(s): ${migrationError.message}`);
+        return;
+      }
+    }
+
+    const { data: rows, error: finalReadError } = await supabaseClient.from("transactions").select("*").order("created_at", { ascending: false });
+    if (finalReadError) {
+      console.error("No fue posible confirmar la sincronización", finalReadError);
+      toast(`No se pudo confirmar la sincronización: ${finalReadError.message}`);
+      return;
+    }
+
+    state.transactions = (rows || []).map(transactionFromRemote);
+    save();
+    renderAll();
+    if (pendingLocal.length && !finalReadError) toast(`${pendingLocal.length} movimiento(s) sincronizado(s) con Supabase`);
   }
 
   async function initializeSupabase() {
@@ -273,7 +341,7 @@
     supabaseClient.auth.onAuthStateChange((_event, session) => applyAuthenticatedUser(session?.user || null));
   }
 
-  function simulateApiEvent(kind) {
+  async function simulateApiEvent(kind) {
     const scenarios = {
       coffee: { name: "Compra NFC simulada: cafetería", amount: 3500, category: "Micro-compras", payment: "Billetera NFC simulada", frequency: "weekly-4", endpoint: "/api/v1/transactions/nfc-webhook" },
       subscription: { name: "Suscripción simulada: entretenimiento", amount: 7990, category: "Entretenimiento", payment: "API REST simulada", frequency: "monthly", endpoint: "/api/v1/transactions/webhook" },
@@ -281,14 +349,15 @@
     };
     const scenario = scenarios[kind]; if (!scenario) return;
     const transaction = { id: crypto.randomUUID(), ...scenario, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "api-nfc-simulated" }; const classified = Core.enrichTransaction(transaction);
-    state.transactions.unshift(transaction); save(); renderAll(); persistTransaction(transaction); $("#apiStatus").textContent = "HTTP 201 · Simulado"; $("#apiPayload").textContent = JSON.stringify({ method: "POST", endpoint: scenario.endpoint, event: kind === "coffee" ? "NFC_CONTACTLESS_AUTHORIZED" : "TRANSACTION_RECEIVED", transaction: { amount: scenario.amount, category: scenario.category, frequency: classified.frequencyLabel, rule: classified.rule || "Sin regla" }, note: "Simulación local; no se realizó pago ni conexión bancaria." }, null, 2); toast(`Evento simulado recibido: ${classified.rule || "gasto esencial"}`);
+    if (!await persistTransaction(transaction)) return;
+    state.transactions.unshift(transaction); save(); renderAll(); $("#apiStatus").textContent = "HTTP 201 · Simulado"; $("#apiPayload").textContent = JSON.stringify({ method: "POST", endpoint: scenario.endpoint, event: kind === "coffee" ? "NFC_CONTACTLESS_AUTHORIZED" : "TRANSACTION_RECEIVED", transaction: { amount: scenario.amount, category: scenario.category, frequency: classified.frequencyLabel, rule: classified.rule || "Sin regla" }, note: "Simulación local; no se realizó pago ni conexión bancaria." }, null, 2); toast(`Evento simulado guardado: ${classified.rule || "gasto esencial"}`);
   }
 
   $$('[data-view]').forEach((button) => button.addEventListener("click", () => navigate(button.dataset.view)));
   $$('[data-savings-segment] button').forEach((button) => button.addEventListener("click", () => { renderSavings(Number(button.dataset.rate)); updateProjection(); }));
   $("#transactionFilters").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; selectedFilter = button.dataset.filter; $$("#transactionFilters button").forEach((filter) => filter.classList.toggle("selected", filter === button)); renderTransactions(); });
   ["#expenseAmount", "#expenseFrequency", "#expenseCategory"].forEach((selector) => { $(selector).addEventListener("input", updateRulePreview); $(selector).addEventListener("change", updateRulePreview); });
-  $("#expenseForm").addEventListener("submit", (event) => { event.preventDefault(); const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Number($("#expenseAmount").value), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "manual" }; const result = Core.enrichTransaction(transaction); state.transactions.unshift(transaction); save(); event.target.reset(); renderAll(); persistTransaction(transaction); toast(result.micro ? `${result.rule}: gasto hormiga clasificado automáticamente` : "Gasto registrado como esencial o regular"); });
+  $("#expenseForm").addEventListener("submit", async (event) => { event.preventDefault(); const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Number($("#expenseAmount").value), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "manual" }; const result = Core.enrichTransaction(transaction); if (!await persistTransaction(transaction)) return; state.transactions.unshift(transaction); save(); event.target.reset(); renderAll(); toast(result.micro ? `${result.rule}: gasto hormiga guardado y clasificado automáticamente` : "Gasto guardado en Supabase como esencial o regular"); });
   $("#showConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = false; $("#accountName").focus(); });
   $("#hideConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = true; });
   $("#accountForm").addEventListener("submit", (event) => { event.preventDefault(); state.accounts.unshift({ id: crypto.randomUUID(), institution: $("#accountInstitution").value, name: $("#accountName").value.trim(), lastFour: $("#accountLastFour").value.trim().padStart(4, "•"), balance: Number($("#accountBalance").value), updatedAt: "Actualizada recién" }); save(); renderAccounts(); event.target.reset(); $("#connectAccountPanel").hidden = true; toast("Cuenta agregada en modo demostración"); });
