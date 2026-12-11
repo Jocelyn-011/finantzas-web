@@ -114,15 +114,24 @@
     renderSavings(state.savingsRate);
   }
 
-  function renderSavings(rate) {
-    state.savingsRate = Number(rate);
-    const projection = Core.savingsProjection(state.transactions, rate, 12);
-    $("#previewRate").textContent = rate;
-    $("#previewSavings").textContent = `${money(projection.annual)} CLP`;
-    $("#analysisSavings").textContent = `${money(projection.annual)} CLP`;
-    $("#projectionRate").textContent = rate;
+  function renderSavings(rate, months = Number($("#monthsRange").value)) {
+    const safeRate = Math.min(100, Math.max(0, Number(rate) || 0));
+    const safeMonths = Math.max(1, Number(months) || 1);
+    state.savingsRate = safeRate;
+    $("#reductionRange").value = safeRate;
+    const projection = Core.savingsProjection(state.transactions, safeRate, safeMonths);
+    const annualProjection = Core.savingsProjection(state.transactions, safeRate, 12);
+    $("#previewRate").textContent = safeRate;
+    $("#previewSavings").textContent = `${money(annualProjection.annual)} CLP`;
+    $("#analysisSavings").textContent = `${money(annualProjection.annual)} CLP`;
+    $("#projectionRate").textContent = safeRate;
     $("#monthlySavings").textContent = `${money(projection.monthly)} CLP`;
-    $$('[data-savings-segment]').forEach((control) => $$('button', control).forEach((button) => button.classList.toggle("selected", Number(button.dataset.rate) === Number(rate))));
+    $("#reductionValue").textContent = `${safeRate}%`;
+    $("#monthsValue").textContent = `${safeMonths} meses`;
+    $("#chartMonths").textContent = safeMonths;
+    $("#projectionMonths").textContent = safeMonths;
+    $("#annualSavings").textContent = `${money(projection.projected)} / ${money(annualProjection.annual)} CLP`;
+    $$('[data-savings-segment]').forEach((control) => $$('button', control).forEach((button) => button.classList.toggle("selected", Number(button.dataset.rate) === safeRate)));
     save();
   }
 
@@ -163,8 +172,16 @@
     $("#analysisSpent").textContent = `${money(data.monthly)} CLP`; $("#flowIncome").textContent = `${money(data.monthly)} CLP`; $("#flowLeak").textContent = `${money(data.microMonthly)} CLP (${leakPercent}%)`; $("#flowEssential").textContent = `${money(data.essentialMonthly)} CLP (${100 - leakPercent}%)`;
     renderDonut("#categoryDonut", "#categoryDonutValue", "#categoryLegend", groupBy(data.transactions, "category"));
     renderDonut("#paymentDonut", "#paymentDonutValue", "#paymentLegend", groupBy(data.transactions, "payment"));
-    const byPayment = {}; data.transactions.filter((item) => item.micro).forEach((item) => { byPayment[item.payment] = (byPayment[item.payment] || 0) + item.monthlyAmount; });
-    const ranking = Object.entries(byPayment).sort((a, b) => b[1] - a[1]); $("#leakByPayment").innerHTML = ranking.length ? ranking.map(([payment, value]) => `• ${escapeHTML(payment)}: ${Math.round((value / Math.max(data.microMonthly, 1)) * 100)}% (${money(value)} CLP)`).join("<br />") : "Sin gastos hormiga registrados.";
+    const paymentTotals = groupBy(data.transactions, "payment");
+    const microByPayment = {}; data.transactions.filter((item) => item.micro).forEach((item) => { microByPayment[item.payment] = (microByPayment[item.payment] || 0) + item.monthlyAmount; });
+    const ranking = Object.entries(microByPayment).sort((a, b) => b[1] - a[1]);
+    $("#leakByPayment").innerHTML = ranking.length
+      ? ranking.map(([payment, value]) => {
+        const microShare = Math.round((value / Math.max(data.microMonthly, 1)) * 100);
+        const paymentLeakRate = Math.round((value / Math.max(paymentTotals[payment] || 0, 1)) * 100);
+        return `• ${escapeHTML(payment)}: ${microShare}% de los gastos hormiga (${money(value)} CLP) · ${paymentLeakRate}% del gasto con este medio es hormiga.`;
+      }).join("<br />")
+      : "Sin gastos hormiga registrados.";
     renderSankey(data.transactions, data); renderBudgetCards(data);
   }
 
@@ -175,13 +192,20 @@
   }
 
   function updateRulePreview() {
-    const amount = Number($("#expenseAmount").value) || 0; const frequency = $("#expenseFrequency").value; const category = $("#expenseCategory").value; const classification = Core.classifyExpense({ amount, frequency, category }); const monthly = Core.monthlyAmount(amount, frequency);
+    const rawAmount = $("#expenseAmount").value;
+    if (!Core.isValidAmount(rawAmount)) {
+      $("#monthlyImpact").textContent = "$0 CLP";
+      $("#ruleTitle").textContent = "Clasificación automática";
+      $("#ruleDescription").textContent = "Completa un monto válido para evaluar RN-02 y RN-03.";
+      $("#rulePreview").classList.remove("detected");
+      return;
+    }
+    const amount = Core.normalizeAmount(rawAmount); const frequency = $("#expenseFrequency").value; const category = $("#expenseCategory").value; const classification = Core.classifyExpense({ amount, frequency, category }); const monthly = Core.monthlyAmount(amount, frequency);
     $("#monthlyImpact").textContent = `${money(monthly)} CLP`; $("#ruleTitle").textContent = classification.isMicro ? `${classification.rule} · Gasto hormiga detectado` : "Gasto regular o esencial"; $("#ruleDescription").textContent = classification.reason; $("#rulePreview").classList.toggle("detected", classification.isMicro);
   }
 
   function updateProjection() {
-    const rate = Number($("#reductionRange").value); const months = Number($("#monthsRange").value); const projection = Core.savingsProjection(state.transactions, rate, months);
-    $("#reductionValue").textContent = `${rate}%`; $("#monthsValue").textContent = `${months} meses`; $("#chartMonths").textContent = months; $("#projectionMonths").textContent = months; $("#projectionRate").textContent = rate; $("#monthlySavings").textContent = `${money(projection.monthly)} CLP`; $("#annualSavings").textContent = `${money(projection.projected)} / ${money(projection.annual)} CLP`;
+    renderSavings(Number($("#reductionRange").value), Number($("#monthsRange").value));
   }
 
   let gatewayMode = "signin";
@@ -354,10 +378,10 @@
   }
 
   $$('[data-view]').forEach((button) => button.addEventListener("click", () => navigate(button.dataset.view)));
-  $$('[data-savings-segment] button').forEach((button) => button.addEventListener("click", () => { renderSavings(Number(button.dataset.rate)); updateProjection(); }));
+  $$('[data-savings-segment] button').forEach((button) => button.addEventListener("click", () => renderSavings(Number(button.dataset.rate), Number($("#monthsRange").value))));
   $("#transactionFilters").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; selectedFilter = button.dataset.filter; $$("#transactionFilters button").forEach((filter) => filter.classList.toggle("selected", filter === button)); renderTransactions(); });
   ["#expenseAmount", "#expenseFrequency", "#expenseCategory"].forEach((selector) => { $(selector).addEventListener("input", updateRulePreview); $(selector).addEventListener("change", updateRulePreview); });
-  $("#expenseForm").addEventListener("submit", async (event) => { event.preventDefault(); const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Number($("#expenseAmount").value), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "manual" }; const result = Core.enrichTransaction(transaction); if (!await persistTransaction(transaction)) return; state.transactions.unshift(transaction); save(); event.target.reset(); renderAll(); toast(result.micro ? `${result.rule}: gasto hormiga guardado y clasificado automáticamente` : "Gasto guardado en Supabase como esencial o regular"); });
+  $("#expenseForm").addEventListener("submit", async (event) => { event.preventDefault(); const rawAmount = $("#expenseAmount").value; if (!Core.isValidAmount(rawAmount)) { updateRulePreview(); return toast("Ingresa un monto válido mayor que $0."); } const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Core.normalizeAmount(rawAmount), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "manual" }; const result = Core.enrichTransaction(transaction); if (!await persistTransaction(transaction)) return; state.transactions.unshift(transaction); save(); event.target.reset(); updateRulePreview(); renderAll(); toast(result.micro ? `${result.rule}: gasto hormiga guardado y clasificado automáticamente` : "Gasto guardado en Supabase como esencial o regular"); });
   $("#showConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = false; $("#accountName").focus(); });
   $("#hideConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = true; });
   $("#accountForm").addEventListener("submit", (event) => { event.preventDefault(); state.accounts.unshift({ id: crypto.randomUUID(), institution: $("#accountInstitution").value, name: $("#accountName").value.trim(), lastFour: $("#accountLastFour").value.trim().padStart(4, "•"), balance: Number($("#accountBalance").value), updatedAt: "Actualizada recién" }); save(); renderAccounts(); event.target.reset(); $("#connectAccountPanel").hidden = true; toast("Cuenta agregada en modo demostración"); });

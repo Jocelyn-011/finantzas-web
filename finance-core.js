@@ -18,6 +18,24 @@
     unique: { label: "Único (este mes)", period: "unique", occurrencesPerWeek: 0 }
   };
 
+  // Los montos se ingresan en CLP sin decimales. Se aceptan separadores de miles
+  // chilenos (por ejemplo, "7.190") para que la vista previa y el registro usen
+  // exactamente el mismo valor.
+  function normalizeAmount(input) {
+    if (typeof input === "number") return Number.isFinite(input) ? Math.max(0, Math.round(input)) : 0;
+    let raw = String(input ?? "").trim().replace(/\s/g, "");
+    if (!raw) return 0;
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)) raw = raw.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(,\d{3})+$/.test(raw)) raw = raw.replace(/,/g, "");
+    else raw = raw.replace(",", ".");
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+  }
+
+  function isValidAmount(input) {
+    return normalizeAmount(input) > 0;
+  }
+
   function normalizeFrequency(input) {
     if (frequencyDefinitions[input]) return { key: input, ...frequencyDefinitions[input] };
     const legacy = String(input || "").toLowerCase();
@@ -33,14 +51,14 @@
   }
 
   function monthlyAmount(amount, frequency) {
-    const value = Math.max(0, Number(amount) || 0);
+    const value = normalizeAmount(amount);
     const meta = normalizeFrequency(frequency);
     if (meta.period === "weekly") return Math.round(value * meta.occurrencesPerWeek * WEEKS_PER_MONTH);
     return Math.round(value);
   }
 
   function annualAmount(amount, frequency) {
-    const value = Math.max(0, Number(amount) || 0);
+    const value = normalizeAmount(amount);
     const meta = normalizeFrequency(frequency);
     if (meta.period === "weekly") return Math.round(value * meta.occurrencesPerWeek * 52);
     if (meta.period === "unique") return Math.round(value);
@@ -48,7 +66,10 @@
   }
 
   function classifyExpense({ amount, frequency, category }) {
-    const value = Math.max(0, Number(amount) || 0);
+    const value = normalizeAmount(amount);
+    if (!value) {
+      return { isMicro: false, rule: null, reason: "Completa un monto válido para evaluar RN-02 y RN-03." };
+    }
     const meta = normalizeFrequency(frequency);
     const normalizedCategory = String(category || "").toLowerCase();
     const isEntertainmentSubscription = normalizedCategory.includes("entretenimiento") && meta.period === "monthly";
@@ -104,5 +125,5 @@
     return { pct, level: "controlled", label: "Controlado" };
   }
 
-  return { WEEKS_PER_MONTH, MICRO_EXPENSE_LIMIT, frequencyDefinitions, normalizeFrequency, monthlyAmount, annualAmount, classifyExpense, enrichTransaction, totals, savingsProjection, budgetStatus };
+  return { WEEKS_PER_MONTH, MICRO_EXPENSE_LIMIT, frequencyDefinitions, normalizeAmount, isValidAmount, monthlyAmount, annualAmount, classifyExpense, enrichTransaction, totals, savingsProjection, budgetStatus };
 });

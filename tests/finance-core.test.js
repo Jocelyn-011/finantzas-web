@@ -23,6 +23,21 @@ test("RN-03 clasifica suscripción mensual de entretenimiento", () => {
   assert.equal(result.isMicro, true); assert.equal(result.rule, "RN-03");
 });
 
+test("RN-02 y RN-03 no se activan con monto vacío, cero o inválido", () => {
+  for (const amount of ["", 0, "0", "texto"]) {
+    const rn02 = Core.classifyExpense({ amount, frequency: "weekly-4", category: "Micro-compras" });
+    const rn03 = Core.classifyExpense({ amount, frequency: "monthly", category: "Entretenimiento" });
+    assert.equal(rn02.isMicro, false);
+    assert.equal(rn03.isMicro, false);
+  }
+});
+
+test("montos CLP con separador de miles conservan su valor en la vista previa", () => {
+  assert.equal(Core.normalizeAmount("7.190"), 7190);
+  assert.equal(Core.monthlyAmount("7.190", "monthly"), 7190);
+  assert.equal(Core.annualAmount("7.190", "monthly"), 86280);
+});
+
 test("frecuencias calculan costo mensual y anual sin tratar único como recurrente", () => {
   assert.equal(Core.monthlyAmount(3500, "weekly-4"), 60667);
   assert.equal(Core.annualAmount(3500, "weekly-4"), 728000);
@@ -42,6 +57,14 @@ test("simulador calcula sobre gasto hormiga y no sobre presupuesto", () => {
   assert.equal(savings.monthly, 30333);
   assert.equal(savings.annual, 364000);
   assert.equal(savings.projected, 364000);
+});
+
+test("simulador mantiene consistencia para 25%, 50% y 100%", () => {
+  const transactions = [{ amount: 3500, frequency: "weekly-4", category: "Micro-compras" }];
+  assert.deepEqual(Core.savingsProjection(transactions, 25, 12).monthly, 15167);
+  assert.deepEqual(Core.savingsProjection(transactions, 50, 12).monthly, 30333);
+  assert.deepEqual(Core.savingsProjection(transactions, 100, 12).monthly, 60667);
+  assert.deepEqual(Core.savingsProjection(transactions, 100, 12).annual, 728000);
 });
 
 test("alertas usan 75% preventivo y 100% crítico", () => {
