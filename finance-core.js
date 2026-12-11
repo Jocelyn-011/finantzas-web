@@ -89,8 +89,11 @@
     const data = totals(transactions);
     const safeRate = Math.min(100, Math.max(0, Number(rate) || 0));
     const safeMonths = Math.max(1, Number(months) || 1);
-    const monthly = Math.round(data.microMonthly * (safeRate / 100));
-    return { monthly, annual: monthly * 12, projected: monthly * safeMonths, baseMicroMonthly: data.microMonthly, rate: safeRate, months: safeMonths };
+    const exactMonthly = (data.microAnnual / 12) * (safeRate / 100);
+    const monthly = Math.round(exactMonthly);
+    const annual = Math.round(data.microAnnual * (safeRate / 100));
+    const projected = Math.round(exactMonthly * safeMonths);
+    return { monthly, annual, projected, baseMicroMonthly: data.microMonthly, baseMicroAnnual: data.microAnnual, rate: safeRate, months: safeMonths };
   }
 
   function budgetStatus(spent, limit) {

@@ -14,8 +14,8 @@ La versión definitiva conserva la identidad visual petrol/turquesa y la navegac
 | Área | Implementación |
 | --- | --- |
 | Reglas de gasto hormiga | Se agregó el motor `finance-core.js`. RN-02 clasifica automáticamente micro-transacciones de hasta $15.000 CLP repetidas más de tres veces por semana. RN-03 clasifica automáticamente suscripciones mensuales de entretenimiento. |
-| Cálculos | Cada gasto conserva monto unitario y frecuencia. Las compras semanales se proyectan con 52/12 semanas por mes; los gastos mensuales se multiplican por 12 para el anual; los únicos no se convierten artificialmente en recurrentes. |
-| Simulador | Los escenarios 25%, 50% y 100% calculan el ahorro exclusivamente sobre el gasto hormiga mensual detectado. |
+| Cálculos | Cada gasto conserva monto unitario y frecuencia. Las compras semanales se proyectan con 52/12 semanas por mes; los gastos mensuales se multiplican por 12 para el anual; los únicos no se convierten artificialmente en recurrentes. El anual se calcula directamente desde 52 semanas, sin multiplicar valores mensuales ya redondeados. |
+| Simulador | Los escenarios 25%, 50% y 100% calculan el ahorro exclusivamente sobre el gasto hormiga. El anual se calcula desde la base anual exacta, para evitar diferencias de redondeo. |
 | Presupuestos | Las alertas se activan en ≥75% (preventiva) y ≥100% (crítica), globalmente y por categoría. |
 | Analítica | Los anillos se generan a partir de movimientos registrados por categoría y medio de pago. El Sankey se redibuja con los mismos datos, separando gasto esencial y hormiga. |
 | Persistencia | `localStorage` continúa como respaldo local. Con Supabase configurado y usuario autenticado, los movimientos se sincronizan en la tabla `transactions` bajo RLS. |

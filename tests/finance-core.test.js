@@ -38,8 +38,10 @@ test("simulador calcula sobre gasto hormiga y no sobre presupuesto", () => {
   ];
   const savings = Core.savingsProjection(transactions, 50, 12);
   assert.equal(savings.baseMicroMonthly, 60667);
-  assert.equal(savings.monthly, 30334);
-  assert.equal(savings.annual, 364008);
+  assert.equal(savings.baseMicroAnnual, 728000);
+  assert.equal(savings.monthly, 30333);
+  assert.equal(savings.annual, 364000);
+  assert.equal(savings.projected, 364000);
 });
 
 test("alertas usan 75% preventivo y 100% crítico", () => {
