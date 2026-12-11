@@ -49,7 +49,18 @@ La sección **Cuentas y conexiones** reemplaza el NFC de la aplicación móvil. 
 ## Características
 
 - Tablero de presupuesto, categorías, alertas de gasto hormiga y simulador de ahorro.
-- Registro y filtrado de transacciones con persistencia local inmediata.
+- Motor automático RN-02 y RN-03 para clasificar gastos hormiga según frecuencia, monto y categoría.
+- Registro y filtrado de transacciones con costo mensual/anual por frecuencia y persistencia local inmediata.
 - Panel de cuentas bancarias orientado a Open Finance, con conexión de demostración.
-- Analítica de proyección, flujo de dinero y límites editables por categoría.
+- Analítica dinámica (anillos y Sankey), simulador calculado sobre gasto hormiga y límites editables por categoría.
 - Ajustes de perfil y tema claro/oscuro.
+
+## Validación local
+
+El motor de reglas puede verificarse sin dependencias externas:
+
+```powershell
+node tests/finance-core.test.js
+```
+
+El informe de cambios y limitaciones reales está en [docs/INFORME_TECNICO_ENTREGA_FINAL.md](docs/INFORME_TECNICO_ENTREGA_FINAL.md).

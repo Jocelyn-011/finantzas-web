@@ -7,10 +7,24 @@ create table if not exists public.transactions (
   amount numeric(12,0) not null check (amount > 0),
   category text not null,
   payment_method text not null,
-  frequency text not null default 'Único',
+  frequency text not null default 'unique',
+  occurrences_per_week numeric(5,2) not null default 0,
+  monthly_amount numeric(12,0) not null default 0,
+  annual_amount numeric(12,0) not null default 0,
   is_micro_expense boolean not null default false,
+  rule_code text,
+  classification_reason text,
+  source text not null default 'manual',
   created_at timestamptz not null default now()
 );
+
+-- Para proyectos que ya hayan ejecutado la versión inicial del esquema.
+alter table public.transactions add column if not exists occurrences_per_week numeric(5,2) not null default 0;
+alter table public.transactions add column if not exists monthly_amount numeric(12,0) not null default 0;
+alter table public.transactions add column if not exists annual_amount numeric(12,0) not null default 0;
+alter table public.transactions add column if not exists rule_code text;
+alter table public.transactions add column if not exists classification_reason text;
+alter table public.transactions add column if not exists source text not null default 'manual';
 
 alter table public.transactions enable row level security;
 

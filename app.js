@@ -1,6 +1,9 @@
 (() => {
   "use strict";
 
+  const Core = window.FinantzasCore;
+  if (!Core) throw new Error("No se pudo cargar el motor financiero.");
+
   const currency = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
   const initialState = {
     profile: { name: "Usuario", email: "usuario@email.com" },
@@ -9,212 +12,230 @@
       { id: "account-demo-1", institution: "BancoEstado", name: "Cuenta principal", lastFour: "4829", balance: 760000, updatedAt: "Actualizada hoy" },
       { id: "account-demo-2", institution: "Banco Santander", name: "Cuenta para gastos", lastFour: "1506", balance: 184000, updatedAt: "Actualizada hoy" }
     ],
-    budgets: { "Global": 600000, "Vivienda": 400000, "Alimentación": 280000, "Transporte": 110000, "Micro-compras": 90000, "Entretenimiento": 25000 },
-    transactions: [{ id: "seed-1", name: "Prueba presupuesto", amount: 190000, category: "Vivienda y servicios", payment: "Débito", frequency: "Mensual fijo", micro: false, createdAt: "16 nov 2026" }],
+    budgets: { Global: 600000, Vivienda: 400000, Alimentación: 280000, Transporte: 110000, "Micro-compras": 90000, Entretenimiento: 25000 },
+    transactions: [{ id: "seed-1", name: "Prueba presupuesto", amount: 190000, category: "Vivienda y servicios", payment: "Débito", frequency: "monthly", createdAt: "16 nov 2026", source: "manual" }],
     savingsRate: 50,
     theme: "dark"
   };
-  const stored = localStorage.getItem("finantzas-state");
-  const state = stored ? { ...initialState, ...JSON.parse(stored), budgets: { ...initialState.budgets, ...JSON.parse(stored).budgets } } : initialState;
+
+  function loadState() {
+    try {
+      const stored = JSON.parse(localStorage.getItem("finantzas-state") || "null");
+      return stored ? { ...initialState, ...stored, budgets: { ...initialState.budgets, ...stored.budgets }, accounts: Array.isArray(stored.accounts) ? stored.accounts : initialState.accounts } : initialState;
+    } catch { return initialState; }
+  }
+
+  const state = loadState();
+  state.transactions = (state.transactions || []).map((item) => ({ ...item, frequency: Core.normalizeFrequency(item.frequency).key }));
   let selectedFilter = "Todos";
   let supabaseClient = null;
-
-  if (window.supabase && window.FINANTZAS_SUPABASE_URL && window.FINANTZAS_SUPABASE_ANON_KEY) {
-    supabaseClient = window.supabase.createClient(window.FINANTZAS_SUPABASE_URL, window.FINANTZAS_SUPABASE_ANON_KEY);
-  }
+  let authenticatedUser = null;
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const money = (amount) => currency.format(Math.max(0, Number(amount) || 0));
-  const cleanMoney = (amount) => money(amount);
-  const percentage = (value, total) => total ? Math.min(100, Math.round((value / total) * 100)) : 0;
+  const escapeHTML = (value) => String(value).replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" })[character]);
   const save = () => localStorage.setItem("finantzas-state", JSON.stringify(state));
-  const spent = () => state.transactions.reduce((sum, transaction) => sum + Number(transaction.amount), 0);
-  const microSpent = () => state.transactions.filter((transaction) => transaction.micro).reduce((sum, transaction) => sum + Number(transaction.amount), 0);
+  const financialData = () => Core.totals(state.transactions);
 
   function toast(message) {
     const toastEl = $("#toast");
     toastEl.textContent = message;
     toastEl.classList.add("show");
-    window.clearTimeout(toast.timeout);
-    toast.timeout = window.setTimeout(() => toastEl.classList.remove("show"), 3000);
+    clearTimeout(toast.timeout);
+    toast.timeout = setTimeout(() => toastEl.classList.remove("show"), 3600);
+  }
+
+  function budgetKey(category) {
+    const name = String(category || "").toLowerCase();
+    if (name.includes("vivienda")) return "Vivienda";
+    if (name.includes("aliment")) return "Alimentación";
+    if (name.includes("transporte")) return "Transporte";
+    if (name.includes("micro")) return "Micro-compras";
+    if (name.includes("entreten")) return "Entretenimiento";
+    return category;
+  }
+
+  function groupBy(items, key) {
+    return items.reduce((groups, item) => {
+      const group = item[key] || "Sin información";
+      groups[group] = (groups[group] || 0) + item.monthlyAmount;
+      return groups;
+    }, {});
   }
 
   function renderTransaction(transaction, compact = false) {
-    const icon = transaction.micro ? "△" : "$";
-    return `<div class="transaction">
-      <span class="transaction-icon">${icon}</span>
-      <div class="transaction-main"><b>${escapeHTML(transaction.name)}</b><span>${escapeHTML(transaction.createdAt)} · ${escapeHTML(transaction.category)} · ${escapeHTML(transaction.payment)}</span>${compact ? "" : transaction.micro ? '<em class="tag">Hormiga</em>' : '<em class="tag">Esencial</em>'}</div>
-      <div class="transaction-amount">-${cleanMoney(transaction.amount)} CLP<small>${escapeHTML(transaction.frequency)}</small></div>
-    </div>`;
-  }
-
-  function escapeHTML(value) {
-    return String(value).replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" })[character]);
+    const item = Core.enrichTransaction(transaction);
+    return `<div class="transaction"><span class="transaction-icon">${item.micro ? "△" : "$"}</span><div class="transaction-main"><b>${escapeHTML(item.name)}</b><span>${escapeHTML(item.createdAt)} · ${escapeHTML(item.category)} · ${escapeHTML(item.payment)}</span>${compact ? "" : `<em class="tag ${item.micro ? "micro-tag" : ""}">${item.micro ? `${item.rule} · Hormiga` : "Esencial"}</em>`}</div><div class="transaction-amount">-${money(item.monthlyAmount)} CLP<small>${escapeHTML(item.frequencyLabel)} · ${money(item.annualAmount)} anual</small></div></div>`;
   }
 
   function renderTransactions() {
-    const visible = selectedFilter === "Todos" ? state.transactions : state.transactions.filter((item) => {
+    const enriched = financialData().transactions;
+    const visible = enriched.filter((item) => {
       if (selectedFilter === "Hormiga") return item.micro;
-      if (selectedFilter === "Suscripciones") return item.frequency === "Mensual fijo";
-      return item.payment === "Débito";
+      if (selectedFilter === "Suscripciones") return item.rule === "RN-03";
+      if (selectedFilter === "Débito") return item.payment === "Débito";
+      return true;
     });
-    $("#recentTransactions").innerHTML = state.transactions.slice(0, 2).map((item) => renderTransaction(item, true)).join("") || '<p class="empty-state">Aún no tienes movimientos.</p>';
+    $("#recentTransactions").innerHTML = enriched.slice(0, 3).map((item) => renderTransaction(item, true)).join("") || '<p class="empty-state">Aún no tienes movimientos.</p>';
     $("#transactionList").innerHTML = visible.map((item) => renderTransaction(item)).join("") || '<p class="empty-state">No hay transacciones en este filtro.</p>';
-    $("#transactionCount").textContent = state.transactions.length;
+    $("#transactionCount").textContent = enriched.length;
   }
 
   function renderDashboard() {
-    const totalSpent = spent();
-    const used = percentage(totalSpent, state.budget);
-    const uniqueCategories = new Set(state.transactions.map((item) => item.category)).size;
+    const data = financialData();
+    const status = Core.budgetStatus(data.monthly, state.budget);
     $("#budgetTotal").innerHTML = `${money(state.budget)} <small>CLP</small>`;
-    $("#spentTotal").textContent = `${money(totalSpent)} CLP`;
-    $("#spentPercent").textContent = `${used}%`;
-    $("#budgetStatus").textContent = `${used < 70 ? "Controlado" : used < 90 ? "Atención" : "Límite cercano"} · ${used}%`;
-    $("#budgetProgress").style.width = `${used}%`;
-    $("#categoryCount").textContent = uniqueCategories;
-    $("#microSpent").textContent = `${money(microSpent())} CLP`;
-    $$("[data-user-name]").forEach((element) => element.textContent = state.profile.name);
+    $("#spentTotal").textContent = `${money(data.monthly)} CLP`;
+    $("#spentPercent").textContent = `${status.pct}%`;
+    $("#budgetStatus").textContent = `${status.label} · ${status.pct}%`;
+    $("#budgetProgress").style.width = `${Math.min(100, status.pct)}%`;
+    $("#categoryCount").textContent = new Set(data.transactions.map((item) => item.category)).size;
+    $("#microSpent").textContent = `${money(data.microMonthly)} CLP`;
+    $("#microAlertSummary").textContent = data.microMonthly ? "RN-02 / RN-03 activos" : "Sin fuga detectada";
+    $("#microAlertCount").textContent = `${data.transactions.filter((item) => item.micro).length} gastos detectados`;
+    $$('[data-user-name]').forEach((element) => { element.textContent = state.profile.name; });
     $("#userEmail").textContent = state.profile.email;
     $("#profileBudget").textContent = `${money(state.budget)} CLP`;
     renderSavings(state.savingsRate);
   }
 
   function renderSavings(rate) {
-    state.savingsRate = rate;
-    const annual = Math.round((state.budget - spent()) * (rate / 100));
-    const monthly = Math.round(annual / 12);
+    state.savingsRate = Number(rate);
+    const projection = Core.savingsProjection(state.transactions, rate, 12);
     $("#previewRate").textContent = rate;
-    $("#previewSavings").textContent = `${money(annual)} CLP`;
-    $("#analysisSavings").textContent = `${money(annual)} CLP`;
+    $("#previewSavings").textContent = `${money(projection.annual)} CLP`;
+    $("#analysisSavings").textContent = `${money(projection.annual)} CLP`;
     $("#projectionRate").textContent = rate;
-    $("#monthlySavings").textContent = `${money(monthly)} CLP`;
-    $$("[data-savings-segment]").forEach((control) => {
-      $$("button", control).forEach((button) => button.classList.toggle("selected", Number(button.dataset.rate) === rate));
-    });
+    $("#monthlySavings").textContent = `${money(projection.monthly)} CLP`;
+    $$('[data-savings-segment]').forEach((control) => $$('button', control).forEach((button) => button.classList.toggle("selected", Number(button.dataset.rate) === Number(rate))));
     save();
   }
 
+  function renderDonut(id, valueId, legendId, grouped) {
+    const entries = Object.entries(grouped).sort((a, b) => b[1] - a[1]);
+    const total = entries.reduce((sum, [, value]) => sum + value, 0);
+    const colors = ["#46b8ba", "#2ed4a1", "#76cff4", "#ff9e67", "#b391ff", "#eacd5c"];
+    let cursor = 0;
+    const segments = entries.map(([, amount], index) => { const size = total ? (amount / total) * 100 : 0; const segment = `${colors[index % colors.length]} ${cursor}% ${cursor + size}%`; cursor += size; return segment; });
+    $(id).style.background = total ? `conic-gradient(${segments.join(",")})` : "conic-gradient(#1c515c 0 100%)";
+    $(valueId).textContent = money(total);
+    $(legendId).innerHTML = entries.map(([name, amount], index) => `<span><i style="background:${colors[index % colors.length]}"></i>${escapeHTML(name)} · ${money(amount)}</span>`).join("") || "<span>Sin movimientos</span>";
+  }
+
+  function renderSankey(transactions, data) {
+    const svg = $("#sankeyChart");
+    const categories = Object.entries(groupBy(transactions, "category")).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const max = Math.max(data.monthly, 1); const height = Math.max(250, categories.length * 43 + 65);
+    svg.setAttribute("viewBox", `0 0 920 ${height}`);
+    const node = (x, y, h, label, amount, color) => `<rect x="${x}" y="${y}" width="14" height="${Math.max(12, h)}" rx="5" fill="${color}"/><text x="${x + 21}" y="${y + 14}" fill="#effafa" font-size="12" font-family="Manrope">${escapeHTML(label)}</text><text x="${x + 21}" y="${y + 29}" fill="#b6c7cb" font-size="10" font-family="Manrope">${money(amount)}</text>`;
+    const essentialY = 38; const microY = height - 105;
+    let markup = `<text x="18" y="18" fill="#b6c7cb" font-size="11" font-family="Manrope">Gasto mensual</text>${node(18, 28, 155, "Total registrado", data.monthly, "#46b8ba")}${node(818, essentialY, 80, "Esencial", data.essentialMonthly, "#2ed4a1")}${node(818, microY, 58, "Hormiga", data.microMonthly, "#ff6240")}`;
+    categories.forEach(([category, amount], index) => {
+      const y = 35 + index * 43; const h = Math.max(12, (amount / max) * 80); const categoryItems = transactions.filter((item) => item.category === category); const micro = categoryItems.filter((item) => item.micro).reduce((sum, item) => sum + item.monthlyAmount, 0); const essential = amount - micro;
+      const link = (toY, value, color) => value ? `<path d="M32 103 C240 ${103 + index * 5}, 470 ${toY + 28}, 818 ${toY + 28}" stroke="${color}" stroke-opacity=".35" stroke-width="${Math.max(3, (value / max) * 34)}" fill="none"/>` : "";
+      markup += link(essentialY, essential, "#2ed4a1") + link(microY, micro, "#ff6240") + node(415, y, h, category, amount, "#76cff4");
+    });
+    svg.innerHTML = markup;
+  }
+
+  function renderBudgetCards(data) {
+    const statuses = Object.entries(state.budgets).map(([name, limit]) => { const spent = name === "Global" ? data.monthly : data.transactions.filter((item) => budgetKey(item.category) === name).reduce((sum, item) => sum + item.monthlyAmount, 0); return { name, limit: Number(limit), spent, status: Core.budgetStatus(spent, Number(limit)) }; });
+    $("#budgetCards").innerHTML = statuses.map(({ name, limit, spent, status }) => `<article class="card budget-card budget-${status.level}"><div class="budget-head"><b>${escapeHTML(name)}</b><b>${status.label} · ${status.pct}%</b></div><p>Gastado: ${money(spent)} / Límite: ${money(limit)} CLP</p><div class="progress"><span style="width:${Math.min(100, status.pct)}%"></span></div><div class="budget-input"><label>Límite mensual CLP<input type="number" min="0" value="${limit}" data-budget-input="${escapeHTML(name)}" /></label><button class="primary-button" data-save-budget="${escapeHTML(name)}">Guardar</button></div></article>`).join("");
+  }
+
   function renderAnalytics() {
-    const totalSpent = spent();
-    const leak = microSpent();
-    const essential = totalSpent - leak;
-    $("#analysisSpent").textContent = `${money(totalSpent)} CLP`;
-    $("#categoryDonut").textContent = money(totalSpent);
-    $("#paymentDonut").textContent = money(totalSpent);
-    $("#leakPercent").textContent = `${percentage(leak, totalSpent)}%`;
-    $("#leakAmount").textContent = new Intl.NumberFormat("es-CL").format(leak);
-    $("#flowIncome").textContent = `${money(totalSpent)} CLP`;
-    $("#flowLeak").textContent = `${money(leak)} CLP (${percentage(leak, totalSpent)}%)`;
-    $("#flowEssential").textContent = `${money(essential)} CLP (${percentage(essential, totalSpent)}%)`;
-    $("#budgetCards").innerHTML = Object.entries(state.budgets).map(([name, limit]) => {
-      const categoryNames = name === "Global" ? state.transactions.map((item) => item.category) : state.transactions.filter((item) => item.category.startsWith(name)).map((item) => item.category);
-      const amount = name === "Global" ? totalSpent : state.transactions.filter((item) => item.category.startsWith(name)).reduce((sum, item) => sum + Number(item.amount), 0);
-      const used = percentage(amount, limit);
-      return `<article class="card budget-card"><div class="budget-head"><b>${name}</b><b>${used}% consumido</b></div><p>Gastado: ${money(amount)} / Límite: ${money(limit)} CLP</p><div class="progress"><span style="width:${used}%"></span></div><div class="budget-input"><label>Límite mensual CLP<input type="number" min="0" value="${limit}" data-budget-input="${name}" /></label><button class="primary-button" data-save-budget="${name}">Guardar</button></div></article>`;
-    }).join("");
+    const data = financialData(); const leakPercent = data.monthly ? Math.round((data.microMonthly / data.monthly) * 100) : 0;
+    $("#analysisSpent").textContent = `${money(data.monthly)} CLP`; $("#flowIncome").textContent = `${money(data.monthly)} CLP`; $("#flowLeak").textContent = `${money(data.microMonthly)} CLP (${leakPercent}%)`; $("#flowEssential").textContent = `${money(data.essentialMonthly)} CLP (${100 - leakPercent}%)`;
+    renderDonut("#categoryDonut", "#categoryDonutValue", "#categoryLegend", groupBy(data.transactions, "category"));
+    renderDonut("#paymentDonut", "#paymentDonutValue", "#paymentLegend", groupBy(data.transactions, "payment"));
+    const byPayment = {}; data.transactions.filter((item) => item.micro).forEach((item) => { byPayment[item.payment] = (byPayment[item.payment] || 0) + item.monthlyAmount; });
+    const ranking = Object.entries(byPayment).sort((a, b) => b[1] - a[1]); $("#leakByPayment").innerHTML = ranking.length ? ranking.map(([payment, value]) => `• ${escapeHTML(payment)}: ${Math.round((value / Math.max(data.microMonthly, 1)) * 100)}% (${money(value)} CLP)`).join("<br />") : "Sin gastos hormiga registrados.";
+    renderSankey(data.transactions, data); renderBudgetCards(data);
   }
 
   function renderAccounts() {
-    const accounts = Array.isArray(state.accounts) ? state.accounts : [];
-    const total = accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0);
-    $("#totalAccountBalance").textContent = `${money(total)} CLP`;
-    $("#accountCount").textContent = accounts.length;
-    $("#accountSyncStatus").textContent = accounts.length ? "Datos actualizados hoy" : "Sin cuentas vinculadas";
-    $("#accountsList").innerHTML = accounts.map((account) => `<article class="card account-card">
-      <span class="account-brand">${escapeHTML(account.institution)}</span>
-      <h3>${escapeHTML(account.name)}</h3>
-      <strong>${money(account.balance)} <small>CLP</small></strong>
-      <span class="account-number">•••• ${escapeHTML(account.lastFour)}</span>
-      <footer><span>● ${escapeHTML(account.updatedAt || "Actualizada hoy")}</span><button data-disconnect-account="${account.id}">Desconectar</button></footer>
-    </article>`).join("") || '<article class="card empty-state">Aún no hay cuentas vinculadas. Usa “Vincular cuenta” para comenzar.</article>';
+    const accounts = Array.isArray(state.accounts) ? state.accounts : []; const total = accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0);
+    $("#totalAccountBalance").textContent = `${money(total)} CLP`; $("#accountCount").textContent = accounts.length; $("#accountSyncStatus").textContent = accounts.length ? "Datos actualizados hoy" : "Sin cuentas vinculadas";
+    $("#accountsList").innerHTML = accounts.map((account) => `<article class="card account-card"><span class="account-brand">${escapeHTML(account.institution)}</span><h3>${escapeHTML(account.name)}</h3><strong>${money(account.balance)} <small>CLP</small></strong><span class="account-number">•••• ${escapeHTML(account.lastFour)}</span><footer><span>● ${escapeHTML(account.updatedAt || "Actualizada hoy")}</span><button data-disconnect-account="${account.id}">Desconectar</button></footer></article>`).join("") || '<article class="card empty-state">Aún no hay cuentas vinculadas. Usa “Vincular cuenta” para comenzar.</article>';
   }
 
-  function renderAll() {
-    document.body.classList.toggle("light", state.theme === "light");
-    $("#darkTheme").classList.toggle("selected", state.theme === "dark");
-    $("#lightTheme").classList.toggle("selected", state.theme === "light");
-    renderTransactions();
-    renderDashboard();
-    renderAnalytics();
-    renderAccounts();
-  }
-
-  function navigate(view) {
-    $$(".view").forEach((section) => section.classList.toggle("active", section.id === view));
-    $$(".bottom-nav button, .side-nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
-    window.scrollTo({ top: 0, behavior: "auto" });
-  }
-
-  async function persistTransaction(transaction) {
-    if (!supabaseClient) return;
-    const { error } = await supabaseClient.from("transactions").insert({
-      description: transaction.name, amount: transaction.amount, category: transaction.category, payment_method: transaction.payment, frequency: transaction.frequency, is_micro_expense: transaction.micro
-    });
-    if (error) console.warn("Supabase no sincronizó el movimiento:", error.message);
+  function updateRulePreview() {
+    const amount = Number($("#expenseAmount").value) || 0; const frequency = $("#expenseFrequency").value; const category = $("#expenseCategory").value; const classification = Core.classifyExpense({ amount, frequency, category }); const monthly = Core.monthlyAmount(amount, frequency);
+    $("#monthlyImpact").textContent = `${money(monthly)} CLP`; $("#ruleTitle").textContent = classification.isMicro ? `${classification.rule} · Gasto hormiga detectado` : "Gasto regular o esencial"; $("#ruleDescription").textContent = classification.reason; $("#rulePreview").classList.toggle("detected", classification.isMicro);
   }
 
   function updateProjection() {
-    const rate = Number($("#reductionRange").value);
-    const months = Number($("#monthsRange").value);
-    const annual = Math.round((state.budget - spent()) * (rate / 100));
-    $("#reductionValue").textContent = `${rate}%`;
-    $("#monthsValue").textContent = `${months} meses`;
-    $("#chartMonths").textContent = months;
-    $("#projectionMonths").textContent = months;
-    $("#projectionRate").textContent = rate;
-    $("#monthlySavings").textContent = `${money(Math.round(annual / 12))} CLP`;
-    $("#annualSavings").textContent = `${money(Math.round((annual / 12) * months))} / ${money(annual)} CLP`;
+    const rate = Number($("#reductionRange").value); const months = Number($("#monthsRange").value); const projection = Core.savingsProjection(state.transactions, rate, months);
+    $("#reductionValue").textContent = `${rate}%`; $("#monthsValue").textContent = `${months} meses`; $("#chartMonths").textContent = months; $("#projectionMonths").textContent = months; $("#projectionRate").textContent = rate; $("#monthlySavings").textContent = `${money(projection.monthly)} CLP`; $("#annualSavings").textContent = `${money(projection.projected)} / ${money(projection.annual)} CLP`;
   }
 
-  $$("[data-view]").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.view)));
-  $$("[data-savings-segment] button").forEach((button) => button.addEventListener("click", () => renderSavings(Number(button.dataset.rate))));
-  $("#transactionFilters").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    selectedFilter = button.dataset.filter;
-    $$("#transactionFilters button").forEach((filter) => filter.classList.toggle("selected", filter === button));
-    renderTransactions();
-  });
-  $("#expenseAmount").addEventListener("input", (event) => { $("#monthlyImpact").textContent = `${money(event.target.value)} CLP`; });
-  $("#expenseForm").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Number($("#expenseAmount").value), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, micro: $("#microToggle").checked, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()) };
-    state.transactions.unshift(transaction);
-    save(); renderAll(); event.target.reset(); $("#monthlyImpact").textContent = "$0 CLP";
-    persistTransaction(transaction); toast("Gasto registrado correctamente");
-  });
+  function refreshAuthUI() {
+    const status = $("#authStatus"); const badge = $("#authBadge");
+    if (!supabaseClient) { status.textContent = "Modo local: agrega URL y clave anon de Supabase para iniciar sesión y sincronizar datos entre dispositivos."; badge.textContent = "Sin configurar"; return; }
+    if (authenticatedUser) { status.textContent = `Sesión activa: ${authenticatedUser.email}. Tus movimientos se sincronizan respetando RLS.`; badge.textContent = "Conectado"; return; }
+    status.textContent = "Supabase configurado. Inicia sesión o crea una cuenta para sincronizar tus movimientos."; badge.textContent = "Sin sesión";
+  }
+
+  function renderAll() {
+    document.body.classList.toggle("light", state.theme === "light"); $("#darkTheme").classList.toggle("selected", state.theme === "dark"); $("#lightTheme").classList.toggle("selected", state.theme === "light");
+    renderTransactions(); renderDashboard(); renderAnalytics(); renderAccounts(); updateRulePreview(); updateProjection(); refreshAuthUI();
+  }
+
+  function navigate(view) { $$(".view").forEach((section) => section.classList.toggle("active", section.id === view)); $$(".bottom-nav button, .side-nav button").forEach((button) => button.classList.toggle("active", button.dataset.view === view)); window.scrollTo({ top: 0, behavior: "auto" }); }
+
+  async function persistTransaction(transaction) {
+    if (!supabaseClient || !authenticatedUser) return;
+    const item = Core.enrichTransaction(transaction);
+    const { error } = await supabaseClient.from("transactions").insert({ description: item.name, amount: item.amount, category: item.category, payment_method: item.payment, frequency: item.frequency, occurrences_per_week: Core.normalizeFrequency(item.frequency).occurrencesPerWeek, monthly_amount: item.monthlyAmount, annual_amount: item.annualAmount, is_micro_expense: item.micro, rule_code: item.rule, classification_reason: item.classificationReason, source: item.source || "manual" });
+    if (error) toast(`Datos guardados localmente. Supabase: ${error.message}`);
+  }
+
+  async function loadRemoteTransactions() {
+    if (!supabaseClient || !authenticatedUser) return;
+    const { data, error } = await supabaseClient.from("transactions").select("*").order("created_at", { ascending: false });
+    if (error || !data?.length) return;
+    state.transactions = data.map((item) => ({ id: item.id, name: item.description, amount: Number(item.amount), category: item.category, payment: item.payment_method, frequency: item.frequency, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(item.created_at)), source: item.source || "supabase" })); save(); renderAll(); toast("Movimientos sincronizados desde Supabase");
+  }
+
+  async function initializeSupabase() {
+    if (!(window.supabase && window.FINANTZAS_SUPABASE_URL && window.FINANTZAS_SUPABASE_ANON_KEY)) return;
+    supabaseClient = window.supabase.createClient(window.FINANTZAS_SUPABASE_URL, window.FINANTZAS_SUPABASE_ANON_KEY);
+    const { data } = await supabaseClient.auth.getSession(); authenticatedUser = data.session?.user || null;
+    supabaseClient.auth.onAuthStateChange((_event, session) => { authenticatedUser = session?.user || null; refreshAuthUI(); if (authenticatedUser) loadRemoteTransactions(); }); refreshAuthUI(); if (authenticatedUser) loadRemoteTransactions();
+  }
+
+  function simulateApiEvent(kind) {
+    const scenarios = {
+      coffee: { name: "Compra NFC simulada: cafetería", amount: 3500, category: "Micro-compras", payment: "Billetera NFC simulada", frequency: "weekly-4", endpoint: "/api/v1/transactions/nfc-webhook" },
+      subscription: { name: "Suscripción simulada: entretenimiento", amount: 7990, category: "Entretenimiento", payment: "API REST simulada", frequency: "monthly", endpoint: "/api/v1/transactions/webhook" },
+      grocery: { name: "Compra simulada: supermercado", amount: 24500, category: "Alimentación", payment: "API REST simulada", frequency: "unique", endpoint: "/api/v1/transactions/webhook" }
+    };
+    const scenario = scenarios[kind]; if (!scenario) return;
+    const transaction = { id: crypto.randomUUID(), ...scenario, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "api-nfc-simulated" }; const classified = Core.enrichTransaction(transaction);
+    state.transactions.unshift(transaction); save(); renderAll(); persistTransaction(transaction); $("#apiStatus").textContent = "HTTP 201 · Simulado"; $("#apiPayload").textContent = JSON.stringify({ method: "POST", endpoint: scenario.endpoint, event: kind === "coffee" ? "NFC_CONTACTLESS_AUTHORIZED" : "TRANSACTION_RECEIVED", transaction: { amount: scenario.amount, category: scenario.category, frequency: classified.frequencyLabel, rule: classified.rule || "Sin regla" }, note: "Simulación local; no se realizó pago ni conexión bancaria." }, null, 2); toast(`Evento simulado recibido: ${classified.rule || "gasto esencial"}`);
+  }
+
+  $$('[data-view]').forEach((button) => button.addEventListener("click", () => navigate(button.dataset.view)));
+  $$('[data-savings-segment] button').forEach((button) => button.addEventListener("click", () => { renderSavings(Number(button.dataset.rate)); updateProjection(); }));
+  $("#transactionFilters").addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; selectedFilter = button.dataset.filter; $$("#transactionFilters button").forEach((filter) => filter.classList.toggle("selected", filter === button)); renderTransactions(); });
+  ["#expenseAmount", "#expenseFrequency", "#expenseCategory"].forEach((selector) => { $(selector).addEventListener("input", updateRulePreview); $(selector).addEventListener("change", updateRulePreview); });
+  $("#expenseForm").addEventListener("submit", (event) => { event.preventDefault(); const transaction = { id: crypto.randomUUID(), name: $("#expenseName").value.trim(), amount: Number($("#expenseAmount").value), category: $("#expenseCategory").value, payment: $("#expensePayment").value, frequency: $("#expenseFrequency").value, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "manual" }; const result = Core.enrichTransaction(transaction); state.transactions.unshift(transaction); save(); event.target.reset(); renderAll(); persistTransaction(transaction); toast(result.micro ? `${result.rule}: gasto hormiga clasificado automáticamente` : "Gasto registrado como esencial o regular"); });
   $("#showConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = false; $("#accountName").focus(); });
   $("#hideConnectAccount").addEventListener("click", () => { $("#connectAccountPanel").hidden = true; });
-  $("#accountForm").addEventListener("submit", (event) => {
-    event.preventDefault();
-    state.accounts.unshift({ id: crypto.randomUUID(), institution: $("#accountInstitution").value, name: $("#accountName").value.trim(), lastFour: $("#accountLastFour").value.trim().padStart(4, "•"), balance: Number($("#accountBalance").value), updatedAt: "Actualizada recién" });
-    save(); renderAccounts(); event.target.reset(); $("#connectAccountPanel").hidden = true;
-    toast("Cuenta agregada en modo demostración");
-  });
-  $("#accountsList").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-disconnect-account]"); if (!button) return;
-    state.accounts = state.accounts.filter((account) => account.id !== button.dataset.disconnectAccount); save(); renderAccounts(); toast("Cuenta desconectada de este panel");
-  });
+  $("#accountForm").addEventListener("submit", (event) => { event.preventDefault(); state.accounts.unshift({ id: crypto.randomUUID(), institution: $("#accountInstitution").value, name: $("#accountName").value.trim(), lastFour: $("#accountLastFour").value.trim().padStart(4, "•"), balance: Number($("#accountBalance").value), updatedAt: "Actualizada recién" }); save(); renderAccounts(); event.target.reset(); $("#connectAccountPanel").hidden = true; toast("Cuenta agregada en modo demostración"); });
+  $("#accountsList").addEventListener("click", (event) => { const button = event.target.closest("[data-disconnect-account]"); if (!button) return; state.accounts = state.accounts.filter((account) => account.id !== button.dataset.disconnectAccount); save(); renderAccounts(); toast("Cuenta desconectada de este panel"); });
   const syncMessage = () => { $("#accountSyncStatus").textContent = "Actualizado recién"; toast("Saldos actualizados en modo demostración"); };
-  $("#syncAccounts").addEventListener("click", syncMessage); $("#refreshAccounts").addEventListener("click", syncMessage);
-  $("#securityInfo").addEventListener("click", () => toast("Las conexiones reales se autorizan con OAuth y consentimiento bancario."));
+  $("#syncAccounts").addEventListener("click", syncMessage); $("#refreshAccounts").addEventListener("click", syncMessage); $("#securityInfo").addEventListener("click", () => toast("Las conexiones reales requieren OAuth, consentimiento y un backend seguro."));
+  $$("[data-simulated-event]").forEach((button) => button.addEventListener("click", () => simulateApiEvent(button.dataset.simulatedEvent)));
   $("#reductionRange").addEventListener("input", updateProjection); $("#monthsRange").addEventListener("input", updateProjection);
-  $("#budgetCards").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-save-budget]"); if (!button) return;
-    const name = button.dataset.saveBudget; const input = $(`[data-budget-input="${name}"]`);
-    state.budgets[name] = Number(input.value) || 0; if (name === "Global") state.budget = state.budgets[name]; save(); renderAll(); toast(`Presupuesto de ${name} guardado`);
-  });
-  $("#darkTheme").addEventListener("click", () => { state.theme = "dark"; save(); renderAll(); });
-  $("#lightTheme").addEventListener("click", () => { state.theme = "light"; save(); renderAll(); });
-  $("#editProfileBtn").addEventListener("click", () => {
-    const name = window.prompt("Nombre para tu cuenta:", state.profile.name); if (!name?.trim()) return;
-    state.profile.name = name.trim(); save(); renderAll(); toast("Perfil actualizado");
-  });
+  $("#budgetCards").addEventListener("click", (event) => { const button = event.target.closest("[data-save-budget]"); if (!button) return; const name = button.dataset.saveBudget; const input = $(`[data-budget-input="${name}"]`); state.budgets[name] = Number(input.value) || 0; if (name === "Global") state.budget = state.budgets[name]; save(); renderAll(); toast(`Presupuesto de ${name} guardado`); });
+  $("#darkTheme").addEventListener("click", () => { state.theme = "dark"; save(); renderAll(); }); $("#lightTheme").addEventListener("click", () => { state.theme = "light"; save(); renderAll(); });
+  $("#editProfileBtn").addEventListener("click", () => { const name = window.prompt("Nombre para tu cuenta:", state.profile.name); if (!name?.trim()) return; state.profile.name = name.trim(); save(); renderAll(); toast("Perfil actualizado"); });
   $("#signOutBtn").addEventListener("click", async () => { if (supabaseClient) await supabaseClient.auth.signOut(); toast("Sesión cerrada en este dispositivo"); });
-  $("#notificationBtn").addEventListener("click", () => toast("Sin alertas nuevas. Tu presupuesto está bajo control."));
+  $("#notificationBtn").addEventListener("click", () => { const data = financialData(); const alerts = Object.entries(state.budgets).filter(([name, limit]) => { const amount = name === "Global" ? data.monthly : data.transactions.filter((item) => budgetKey(item.category) === name).reduce((sum, item) => sum + item.monthlyAmount, 0); return Core.budgetStatus(amount, limit).level !== "controlled"; }).length; toast(alerts ? `${alerts} alerta(s) de presupuesto activa(s).` : "Sin alertas presupuestarias activas."); });
+  $("#authForm").addEventListener("submit", async (event) => { event.preventDefault(); if (!supabaseClient) return toast("Configura Supabase antes de iniciar sesión."); const { error } = await supabaseClient.auth.signInWithPassword({ email: $("#authEmail").value.trim(), password: $("#authPassword").value }); toast(error ? `No fue posible iniciar sesión: ${error.message}` : "Sesión iniciada correctamente"); });
+  $("#signUpBtn").addEventListener("click", async () => { if (!supabaseClient) return toast("Configura Supabase antes de crear una cuenta."); const { error } = await supabaseClient.auth.signUp({ email: $("#authEmail").value.trim(), password: $("#authPassword").value }); toast(error ? `No fue posible crear la cuenta: ${error.message}` : "Cuenta creada. Revisa el correo de confirmación si tu proyecto lo exige."); });
 
-  renderAll();
-  updateProjection();
+  renderAll(); initializeSupabase();
 })();
