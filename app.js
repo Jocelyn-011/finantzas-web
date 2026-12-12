@@ -432,6 +432,21 @@
     supabaseClient.auth.onAuthStateChange((_event, session) => applyAuthenticatedUser(session?.user || null));
   }
 
+  let selectedNfcScenario = "coffee";
+
+  function selectNfcScenario(kind) {
+    selectedNfcScenario = kind;
+    $$(".nfc-scenario").forEach((button) => {
+      const selected = button.dataset.simulatedEvent === kind;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    $("#nfcReceipt").hidden = true;
+    $("#nfcWallet").classList.remove("is-success", "is-processing");
+    $("#apiStatus").textContent = "Listo para simular";
+    $("#nfcPaymentState").textContent = "Acerca la tarjeta digital al terminal";
+  }
+
   async function simulateApiEvent(kind) {
     const scenarios = {
       coffee: { name: "Compra NFC simulada: cafetería", amount: 3500, category: "Micro-compras", payment: "Billetera NFC simulada", frequency: "weekly-4", endpoint: "/api/v1/transactions/nfc-webhook" },
@@ -439,9 +454,36 @@
       grocery: { name: "Compra simulada: supermercado", amount: 24500, category: "Alimentación", payment: "API REST simulada", frequency: "unique", endpoint: "/api/v1/transactions/webhook" }
     };
     const scenario = scenarios[kind]; if (!scenario) return;
+    const wallet = $("#nfcWallet");
+    const payButton = $("#simulateNfcPayment");
+    wallet.classList.remove("is-success");
+    wallet.classList.add("is-processing");
+    payButton.disabled = true;
+    $("#apiStatus").textContent = "Procesando…";
+    $("#nfcPaymentState").textContent = "Procesando pago simulado…";
+    await new Promise((resolve) => window.setTimeout(resolve, 950));
     const transaction = { id: crypto.randomUUID(), ...scenario, createdAt: new Intl.DateTimeFormat("es-CL", { day: "2-digit", month: "short", year: "numeric" }).format(new Date()), source: "api-nfc-simulated" }; const classified = Core.enrichTransaction(transaction);
-    if (!await persistTransaction(transaction)) return;
-    state.transactions.unshift(transaction); save(); renderAll(); $("#apiStatus").textContent = "HTTP 201 · Simulado"; $("#apiPayload").textContent = JSON.stringify({ method: "POST", endpoint: scenario.endpoint, event: kind === "coffee" ? "NFC_CONTACTLESS_AUTHORIZED" : "TRANSACTION_RECEIVED", transaction: { amount: scenario.amount, category: scenario.category, frequency: classified.frequencyLabel, rule: classified.rule || "Sin regla" }, note: "Simulación local; no se realizó pago ni conexión bancaria." }, null, 2); toast(`Evento simulado guardado: ${classified.rule || "gasto esencial"}`);
+    if (!await persistTransaction(transaction)) {
+      wallet.classList.remove("is-processing");
+      payButton.disabled = false;
+      $("#apiStatus").textContent = "No sincronizado";
+      $("#nfcPaymentState").textContent = "No se pudo guardar la simulación";
+      return;
+    }
+    state.transactions.unshift(transaction); save(); renderAll();
+    wallet.classList.remove("is-processing");
+    wallet.classList.add("is-success");
+    payButton.disabled = false;
+    $("#apiStatus").textContent = "Pago simulado";
+    $("#nfcPaymentState").textContent = "Pago simulado exitosamente";
+    $("#receiptMerchant").textContent = transaction.name;
+    $("#receiptAmount").textContent = `${money(transaction.amount)} CLP`;
+    $("#receiptDate").textContent = transaction.createdAt;
+    $("#receiptCategory").textContent = transaction.category;
+    $("#receiptPayment").textContent = transaction.payment;
+    $("#receiptClassification").textContent = classified.micro ? `${classified.rule} · Gasto hormiga` : "Gasto esencial / regular";
+    $("#nfcReceipt").hidden = false;
+    toast(`Evento simulado guardado: ${classified.rule || "gasto esencial"}`);
   }
 
   $$('[data-view]').forEach((button) => button.addEventListener("click", () => navigate(button.dataset.view)));
@@ -455,7 +497,8 @@
   $("#accountsList").addEventListener("click", (event) => { const button = event.target.closest("[data-disconnect-account]"); if (!button) return; state.accounts = state.accounts.filter((account) => account.id !== button.dataset.disconnectAccount); save(); renderAccounts(); toast("Cuenta desconectada de este panel"); });
   const syncMessage = () => { $("#accountSyncStatus").textContent = "Actualizado recién"; toast("Saldos actualizados en modo demostración"); };
   $("#syncAccounts").addEventListener("click", syncMessage); $("#refreshAccounts").addEventListener("click", syncMessage); $("#securityInfo").addEventListener("click", () => toast("Las conexiones reales requieren OAuth, consentimiento y un backend seguro."));
-  $$("[data-simulated-event]").forEach((button) => button.addEventListener("click", () => simulateApiEvent(button.dataset.simulatedEvent)));
+  $$(".nfc-scenario").forEach((button) => button.addEventListener("click", () => selectNfcScenario(button.dataset.simulatedEvent)));
+  $("#simulateNfcPayment").addEventListener("click", () => simulateApiEvent(selectedNfcScenario));
   $("#reductionRange").addEventListener("input", updateProjection); $("#monthsRange").addEventListener("input", updateProjection);
   $("#budgetCards").addEventListener("click", (event) => { const button = event.target.closest("[data-save-budget]"); if (!button) return; const name = button.dataset.saveBudget; const input = $(`[data-budget-input="${name}"]`); state.budgets[name] = Number(input.value) || 0; if (name === "Global") state.budget = state.budgets[name]; save(); renderAll(); toast(`Presupuesto de ${name} guardado`); });
   $("#darkTheme").addEventListener("click", () => { state.theme = "dark"; save(); renderAll(); }); $("#lightTheme").addEventListener("click", () => { state.theme = "light"; save(); renderAll(); });

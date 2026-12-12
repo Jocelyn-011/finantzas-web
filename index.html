@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="dashboard.css" />
     <link rel="stylesheet" href="final-delivery.css?v=20261211-authfix3" />
+    <link rel="stylesheet" href="nfc-wallet.css?v=20261212-wallet" />
   </head>
   <body class="auth-loading">
     <section class="auth-gateway" id="authGateway" aria-labelledby="authGatewayTitle">
@@ -93,7 +94,33 @@
         <div class="account-summary"><div><span>Patrimonio disponible</span><b id="totalAccountBalance">$0 CLP</b><small>En cuentas conectadas</small></div><div><span>Conexiones activas</span><b id="accountCount">0</b><small id="accountSyncStatus">Datos actualizados hoy</small></div><div><span>Próxima sincronización</span><b>Automática</b><small>Al abrir tu panel</small></div></div>
         <div class="section-title accounts-list-heading"><h2>Tus cuentas</h2><button class="text-link" id="refreshAccounts">↻ Actualizar datos</button></div>
         <div class="accounts-grid" id="accountsList"></div>
-        <article class="card integration-card"><div class="section-title"><div><h2>Integración simulada REST / NFC</h2><p>Prueba el flujo que una futura aplicación móvil enviaría al motor web. No procesa pagos ni conecta con bancos reales.</p></div><span class="api-badge" id="apiStatus">Esperando evento</span></div><div class="api-actions"><button data-simulated-event="coffee">Simular compra NFC · $3.500</button><button data-simulated-event="subscription">Simular suscripción · $7.990</button><button data-simulated-event="grocery">Simular compra esencial · $24.500</button></div><pre id="apiPayload" class="api-payload">POST /api/v1/transactions/simulated\nEsperando una transacción de demostración.</pre></article>
+        <article class="card integration-card nfc-wallet-card" id="nfcWallet">
+          <div class="section-title integration-heading"><div><p class="wallet-kicker">Billetera digital de demostración</p><h2>Integración simulada REST / NFC</h2><p>Flujo académico sin cobros, bancos ni NFC real. Cada evento se registra como una simulación en tu historial.</p></div><span class="api-badge" id="apiStatus" aria-live="polite">Listo para simular</span></div>
+          <div class="nfc-wallet-layout">
+            <section class="digital-wallet" aria-label="Tarjeta digital de demostración">
+              <div class="demo-ribbon">SIMULACIÓN</div>
+              <div class="wallet-card-top"><span>fin<strong>ANT</strong>zas</span><span class="wallet-contactless" aria-label="Pago sin contacto"><i></i><i></i><i></i></span></div>
+              <div class="wallet-chip" aria-hidden="true"><b></b><b></b><b></b></div>
+              <div class="wallet-number">•••• &nbsp;•••• &nbsp;•••• &nbsp;4829</div>
+              <div class="wallet-card-bottom"><span><small>TITULAR DE DEMOSTRACIÓN</small>Usuario finANTzas</span><span><small>VENCE</small>12/30</span><b>CLP</b></div>
+            </section>
+            <section class="tap-experience" aria-label="Representación de pago sin contacto">
+              <div class="tap-stage" aria-hidden="true"><div class="tap-phone"><span class="tap-phone-screen">$</span></div><div class="tap-pulse"><i></i><i></i><i></i></div><div class="tap-terminal"><span>⌁</span><b>POS</b></div></div>
+              <b id="nfcPaymentState">Acerca la tarjeta digital al terminal</b><small>Pago sin contacto de demostración</small>
+            </section>
+          </div>
+          <div class="nfc-scenario-heading"><b>Elige un escenario</b><span>Los montos no realizan cobros reales.</span></div>
+          <div class="nfc-scenarios" role="group" aria-label="Escenarios de pago simulado">
+            <button type="button" class="nfc-scenario selected" data-simulated-event="coffee" aria-pressed="true"><span class="scenario-icon">⌁</span><span>Compra NFC<br><small>Cafetería · $3.500</small></span></button>
+            <button type="button" class="nfc-scenario" data-simulated-event="subscription" aria-pressed="false"><span class="scenario-icon">◌</span><span>Suscripción<br><small>Entretenimiento · $7.990</small></span></button>
+            <button type="button" class="nfc-scenario" data-simulated-event="grocery" aria-pressed="false"><span class="scenario-icon">▦</span><span>Compra esencial<br><small>Supermercado · $24.500</small></span></button>
+          </div>
+          <button type="button" class="primary-button nfc-pay-button" id="simulateNfcPayment"><span>⌁</span> Simular pago NFC</button>
+          <section class="nfc-receipt" id="nfcReceipt" hidden aria-live="polite">
+            <div class="receipt-success">✓</div><div><span>Pago simulado exitosamente</span><b id="receiptMerchant">Cafetería finANTzas</b></div><strong id="receiptAmount">$3.500 CLP</strong>
+            <div class="receipt-details"><span>Fecha <b id="receiptDate">—</b></span><span>Categoría <b id="receiptCategory">—</b></span><span>Medio de pago <b id="receiptPayment">—</b></span><span>Clasificación <b id="receiptClassification">—</b></span></div>
+          </section>
+        </article>
         <article class="card data-safety-card"><div class="safety-icon">⌘</div><div><h2>Tu información permanece bajo tu control</h2><p>Usamos tokenización y acceso limitado por consentimiento. Puedes desconectar una cuenta cuando quieras.</p></div><button class="outline-button" id="securityInfo">Ver seguridad</button></article>
       </section>
 
@@ -119,7 +146,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="supabase-config.js?v=20261211-authfix3"></script>
     <script src="finance-core.js?v=20261211-authfix3"></script>
-    <script src="app.js?v=20261211-authfix3"></script>
+    <script src="app.js?v=20261212-wallet"></script>
     <script src="vendor/supabase-js.min.js?v=20261211-authfix3" onload="window.dispatchEvent(new Event('finantzas:supabase-ready'))"></script>
   </body>
 </html>
